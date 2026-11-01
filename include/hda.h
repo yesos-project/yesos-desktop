@@ -78,6 +78,14 @@ const char* audio_play_file(const char* path, U64* frames_played);
 // A sound already playing in the background is stopped first.
 typedef U0 (*AudioDoneFn)(const char* path, U64 frames, Bool stopped, U0* ctx);
 const char* audio_start_file(const char* path, AudioDoneFn done, U0* ctx);
+// Pause the background sound: it plays silence and does not advance until
+// resumed (audio_pause(FALSE)). FALSE (nothing changed) if none is playing.
+// Starting a sound or the end of one clears the pause.
+Bool      audio_pause(Bool on);
+Bool      audio_paused(U0);
+// How far the background sound has been read, 0..1000 of the file (this runs
+// ahead of what is heard by the ring, ~341 ms). FALSE if none is playing.
+Bool      audio_position(U32* pos_permille);
 U0        audio_shell_register(U0);
 
 #endif // HDA_H

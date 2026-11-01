@@ -27,9 +27,14 @@ typedef struct {
 } WavCtx;
 
 static I16 s_rs_tmp[2][RS_CHUNK];
+static Bool s_paused;                   // a background sound is paused: silence, position held
 
 static U32 wav_fill(I16* out, U32 max, U0* p) {
     WavCtx* c = (WavCtx*)p;
+    if (s_paused) {                     // silence in place of the file; not advanced, never "finished"
+        MemSet(out, 0, (size_t)max * 4);
+        return max;
+    }
     if (!c->ch[0]) {
         U32 n = c->w.frames - c->next < max ? c->w.frames - c->next : max;
         const I16* src = c->w.samples + (U64)c->next * c->w.channels;
@@ -155,7 +160,7 @@ static U0 bg_done(U64 frames, Bool cancelled, U0* p) {
     if (cancelled) kprintf("[AUDIO] play stopped: %s after %u frames\n", b->path, (U32)frames);
     else kprintf("[AUDIO] play done: %s, %u frames, %u underrun(s)\n", b->path, (U32)frames,
                  (U32)hda_state()->underruns);
-    if (s_bg == b) s_bg = NULL;
+    if (s_bg == b) { s_bg = NULL; s_paused = FALSE; }
     AudioDoneFn done = b->done;
     U0* ctx = b->ctx;
     char path[128];
@@ -185,6 +190,7 @@ const char* audio_start_file(const char* name, AudioDoneFn done, U0* ctx) {
     b->done = done;
     b->ctx = ctx;
     s_bg = b;
+    s_paused = FALSE;
     wav_announce("start", name, &b->c, ", in the background");
     if (!hda_start(wav_fill, &b->c, bg_done)) {
         s_bg = NULL;
@@ -194,6 +200,26 @@ const char* audio_start_file(const char* name, AudioDoneFn done, U0* ctx) {
         return "the stream could not be started";
     }
     return NULL;
+}
+
+// ---- pause and position of the background sound ---------------------------------------
+
+Bool audio_pause(Bool on) {
+    if (!s_bg) { s_paused = FALSE; return FALSE; }
+    s_paused = on ? TRUE : FALSE;       // the ring holds up to ~341 ms, so the silence follows after that
+    return TRUE;
+}
+
+Bool audio_paused(U0) {
+    return s_bg && s_paused;
+}
+
+Bool audio_position(U32* pos_permille) {
+    if (!s_bg) return FALSE;
+    U32 n = s_bg->c.w.frames;
+    U64 p = n ? (U64)s_bg->c.next * 1000 / n : 1000;
+    if (pos_permille) *pos_permille = p > 1000 ? 1000 : (U32)p;
+    return TRUE;
 }
 
 static U0 audio_status(U0) {

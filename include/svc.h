@@ -38,6 +38,23 @@ const SvcItem* svc_find(const char* name);
 // it has no action; nothing is changed then.
 Bool svc_act(const char* action, const char* arg);
 
+// The audio and files services (svc_audio.c, svc_files.c): audio.title,
+// audio.state, audio.pos, audio.list and the actions audio.play (arg: a row
+// of files.music), audio.pause, audio.stop, audio.next, audio.prev; files.music.
+// They only read: nothing here writes, deletes or links anything on disk.
+U0 svc_audio_register(U0);
+U0 svc_files_register(U0);
+U0 svc_audio_poll(U0);                 // from the main loop: moves the queue on when a track ends
+
+// files.music: the .WAV/.wav files in /MUSIC, sorted by name (case as stored,
+// byte order), at most SVC_MUSIC_MAX; names of SVC_MUSIC_NAME characters or
+// more are left out. The listing is cached and read again at most every
+// 2 s (a list() call does no work in between).
+#define SVC_MUSIC_MAX  64
+#define SVC_MUSIC_NAME 64
+U32  svc_files_music_scan(U0);         // reads /MUSIC now; returns the number of files
+Bool svc_files_music_name(U32 row, char* out, U32 max);   // row of the cached listing
+
 U0 svc_init(U0);                       // registers the shell.* test items
 // `doc set <name> <value>`: args is the text after "doc set".
 U0 svc_doc_set(const char* args);

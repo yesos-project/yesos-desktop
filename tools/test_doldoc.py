@@ -487,7 +487,7 @@ def doc1():
     d.text("Welcome to DolDoc")
     d.nl()
     d.bt("Go", "open:OTHER.DD")
-    d.lk("Docs", "audio.pause")
+    d.lk("Docs", "audio.eject")
     d.nl()
     d.cb("Option one", 1, True)
     d.nl()
@@ -797,7 +797,7 @@ def main():
         vm.button("left", True)
         vm.button("left", False)
         time.sleep(0.5)
-        check(vm.since(mark).count("[DOC] action not available yet: audio.pause") == 1,
+        check(vm.since(mark).count("[DOC] action not available yet: audio.eject") == 1,
               "an action that does not exist yet prints one console line")
 
         # open:OTHER.DD loads it in the window

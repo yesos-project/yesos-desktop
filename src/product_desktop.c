@@ -33,6 +33,8 @@ U0 product_init(U0) {
     desktop_shell_register();
     files_shell_register();
     svc_init();
+    svc_audio_register();
+    svc_files_register();
     dd_shell_register();
     apps_init();
     input_init();
@@ -59,6 +61,7 @@ U0 product_boot_summary(U0) {
 
 U0 product_poll(U0) {
     hda_service();                      // keep a background sound's ring filled
+    svc_audio_poll();                   // the play queue: next track when one has ended
     input_poll();
     dd_poll();                          // live document elements, 10 Hz
 }

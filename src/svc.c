@@ -12,6 +12,7 @@
 #include "svc.h"
 #include "kprintf.h"
 #include "memory.h"
+#include "shell.h"
 
 static const SvcItem* s_item[SVC_MAX_ITEMS];
 static U32            s_count;
@@ -132,8 +133,59 @@ static const SvcItem s_shell[] = {
     { "shell.pick", NULL, NULL, shell_pick },
 };
 
+// ---- console: `svc` -----------------------------------------------------------------------
+
+static Bool svc_run(const char* cmd) {
+    if (StrCmp(cmd, "svc") != 0 && !shell_is_prefix("svc ", cmd)) return FALSE;
+    const char* p = cmd[3] ? cmd + 4 : "";
+    U32 vl = 0;
+    while (p[vl] && p[vl] != ' ') vl++;
+    const char* name = p + vl;
+    while (*name == ' ') name++;
+    U32 nl = 0;
+    while (name[nl] && name[nl] != ' ') nl++;
+    const char* arg = name + nl;
+    while (*arg == ' ') arg++;
+    char nm[64];
+    if (nl >= sizeof(nm)) nl = 0;
+    for (U32 i = 0; i < nl; i++) nm[i] = name[i];
+    nm[nl] = '\0';
+    Bool get = vl == 3 && StrNCmp(p, "get", 3) == 0, list = vl == 4 && StrNCmp(p, "list", 4) == 0;
+    Bool act = vl == 3 && StrNCmp(p, "act", 3) == 0;
+    if (!nl || !(get || list || act)) {
+        kprintf("usage: svc get <name> | svc list <name> | svc act <name> [arg]\n");
+        return TRUE;
+    }
+    const SvcItem* it = svc_find(nm);
+    char buf[160];
+    if (!it) kprintf("svc: %s: no such service\n", nm);
+    else if (get) {
+        if (!it->value) kprintf("svc: %s: no value\n", nm);
+        else { buf[0] = '\0'; it->value(buf, sizeof(buf)); kprintf("[SVC] %s = \"%s\"\n", nm, buf); }
+    } else if (list) {
+        if (!it->list) kprintf("svc: %s: no list\n", nm);
+        else {
+            U32 r = 0;
+            while (r < 200 && it->list(r, buf, sizeof(buf))) { kprintf("[SVC] %s[%u] = \"%s\"\n", nm, (U64)r, buf); r++; }
+            kprintf("[SVC] %s: %u row(s)\n", nm, (U64)r);
+        }
+    } else {
+        if (svc_act(nm, arg)) kprintf("[SVC] %s done\n", nm);
+        else kprintf("svc: %s: no such action\n", nm);
+    }
+    return TRUE;
+}
+
+static U0 svc_help(U0) {
+    kprintf("  Services (the names documents bind to)\n");
+    kprintf("    svc get <name>   svc list <name>   svc act <name> [arg]\n");
+}
+
+static const ShellExtension s_svc_shell = { svc_run, svc_help, NULL, NULL };
+
 U0 svc_init(U0) {
     svc_register(s_shell, sizeof(s_shell) / sizeof(s_shell[0]));
+    shell_register(&s_svc_shell);
 }
 
 U0 svc_doc_set(const char* args) {
