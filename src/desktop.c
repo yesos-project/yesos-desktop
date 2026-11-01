@@ -682,7 +682,9 @@ static U0 desktop_bench(U0) {
     U64 ts = (instret() - t0) / 16;
     con->content.damage = dmg;
     // An idle poll: dd_poll's pass over the open documents (every live element
-    // read again) with nothing changing. 16 passes with no 100 ms limit.
+    // read again) with nothing changing. 16 passes with no 100 ms limit. /MUSIC
+    // is read first, so its 2 s rescan cannot fall inside them: never counted.
+    svc_files_music_scan();
     U64 r0 = dd_repaints, p0 = g.composed_px;
     t0 = instret();
     for (U32 i = 0; i < 16; i++) dd_poll_now();

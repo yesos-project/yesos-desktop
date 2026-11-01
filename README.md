@@ -56,7 +56,7 @@ Requirements (clang, lld, llvm, QEMU, Rust, Python): see the
 ```bash
 git clone --recurse-submodules https://github.com/yesos-project/yesos-desktop && cd yesos-desktop
 make prover-setup        # once (Z3, in core/tools/.venv)
-make                     # yesos.elf (765 856 bytes, text 391 148 as `size` counts it: .text 268 KiB + .rodata 113 KiB; 757 096 and 385 236 before logic in apps)
+make                     # yesos.elf (771 432 bytes, text 391 564 as `size` counts it: .text 268 KiB + .rodata 113 KiB; 757 096 and 385 236 before logic in apps)
 make run-gui             # the screen in a window (UI=gtk, or UI=sdl): type there or in the terminal
 make run                 # serial console only (Ctrl-A X to quit), sound via PulseAudio
 make run AUDIO=none      # the same without sound (or AUDIO=pipewire, alsa)
@@ -145,22 +145,27 @@ is measured today: see the
   (each live element read again, compared with what it shows, nothing
   repainted), the mean of 16 passes, with the element repaints and pixels
   composed in those 16 passes (both must be 0). Only meaningful under
-  `-icount -smp 1`; `tools/bench_idle.py` boots that way, opens the player and
-  runs it three times. Measured:
+  `-icount -smp 1`; `tools/bench_idle.py` boots that way with 8 tracks in
+  `/MUSIC` (the player's list full, 8 rows), opens the player and runs it three
+  times; `desktop bench` reads `/MUSIC` just before the passes, so its 2 s rescan
+  cannot fall inside them and the three figures are the same. Measured:
 
   | | Instructions | Screen, windows |
   |---|---:|---|
-  | YesOS Desktop, one idle poll (a pass every 100 ms, so 7 800 a second) | 780 | 1024x768, 2 (console and the player, stopped); 0 repaints, 0 pixels composed |
+  | YesOS Desktop, one idle poll (a pass every 100 ms, so 26 240 a second) | 2 624 | 1024x768, 2 (console and the player, stopped, 8 tracks listed); 0 repaints, 0 pixels composed |
   | YesOS Desktop, composing the whole screen once, for comparison | 476 339 | the same |
   | `yesos-lab` `wm_render`, one call | 9 911 847 to 9 912 678 (7 samples) | 1280x720, 0 windows (its default desktop: gradient, grid, icons, two HUD widgets, top bar) |
 
-  The 780 is the `dd_poll_now` pass only: it does not include the per-loop
-  input and timer work, nor the `files.music` rescan (a directory read, at
-  most every 2 s, which the 16 passes of the bench do not hit). The screens
+  The 2 624 grows with the rows in the list. It is
+  the `dd_poll_now` pass only: it does not include the per-loop input and timer
+  work, nor the `files.music` rescan (a directory read, at most every 2 s, done
+  before the passes). A hostile document is bounded too: 4 000 lists of 1 024
+  rows over 64 tracks cost 574 057 instructions a pass (64 live elements, the
+  rows that fit); they cost 614 570 215 before those limits. The screens
   are not the same, so these are not a ratio of like with like.
   What differs by design: the lab's main loop calls `wm_render` on every pass
   (it redraws the whole desktop whether or not anything changed: about 10.8
-  instructions per pixel of 921 600), the desktop spends 780 instructions
+  instructions per pixel of 921 600), the desktop spends 2 624 instructions
   to find out that nothing changed and composes nothing. Method for the
   lab: a temporary copy of `yesos-lab` (not the repository) with minstret read
   around the `wm_render` call in `kernel/main.c`, mean of 512 calls printed
@@ -419,8 +424,9 @@ Display     display [status]   display test   display clear [rrggbb]   display m
   under 64 characters); the listing is cached and read again at most every 2 s,
   so the 10 Hz poll does no work. `audio.play <row>` copies that whole listing
   into the queue (independent of any window; later changes to `/MUSIC` do not
-  alter it) and plays from the row; with no row it resumes, plays the queue's
-  current row, or starts at row 0. A file that fails to start is reported on
+  alter it) and plays from the row (the row of the paused track, same file by
+  name, resumes it instead); with no row it resumes, plays the queue's current
+  row, or starts at row 0. A file that fails to start is reported on
   the console and skipped; `audio.next` on the last track stops, `audio.prev`
   on the first restarts it. A track's end is a flag set by the `done` callback;
   the next file is read from the main loop (`svc_audio_poll`). Nothing writes.
@@ -451,12 +457,12 @@ the newer suites, faults were put in on purpose to see them caught (below).
 | `test_resize.py` | 13 | the console shrunk and grown (by its grip) with its text kept, a plain window grown and clamped, the browser re-laid out, an app's window fixed; pixel for pixel |
 | `test_taskbar.py` | 14 | the task bar's buttons; minimise from the title bar and from the bar, restore, focus to the window below, presses where a minimised window was; pixel for pixel |
 | `test_launcher.py` | 78 | four boots: a `/APPS` of good apps (a hostile title, a title over 31 characters, an unknown and a missing sprite) and four things that are not apps (each skipped with exactly one console line); the Start menu pixel for pixel against the model, Start again and Escape closing it, a folder written while running listed the next time it opens, choosing Console, Files and an app (and `open:` staying in the app's folder), names with `/`, `..` or `$$` refused, every window in use, seven windows plus the menu; the default About, Counter and Player apps on a disk with no `/APPS` rebooted with the user's edit kept; 35 apps cut to 32, a menu taller than the screen cut and scrolled with the wheel; a disk with no RedSea volume |
-| `test_player.py` | 60 | the player, end to end by clicks and keys through QMP: its document in `src/launcher_apps.c` equal to the one built from the grammar, no other file in `src/` or `include/` naming it; Start then Player; the window pixel for pixel (stopped, a row selected, paused with the bar at the held position, after a close and reopen, restored from minimised, at the end of a run); Play on the selected row, Pause toggling, Enter, Next, Prev, Stop; the progress growing; the window closed while a track plays (the sound goes on, no fault, the reopened window shows the same track); minimised (playback continues, `dd_repaints` stops); a track deleted after the queue was made (a console message, the next one plays); the last track ending (stopped, no title); `desktop bench` with the player open and nothing changing (idle poll: 0 repaints, 0 pixels); the codec playing 48 kHz at 40 000 to 56 000 frames per wall second; the injector procedure for a disk that already has `/APPS`; a player that does not open is a FAIL line; 4 drags of the window during playback with 0 underruns (QEMU's HD Audio model, not real hardware) |
+| `test_player.py` | 68 | the player, end to end by clicks and keys through QMP: its document in `src/launcher_apps.c` equal to the one built from the grammar, no other file in `src/` or `include/` naming it; Start then Player; the window pixel for pixel (stopped, a row selected, paused with the bar at the held position, after a close and reopen, restored from minimised, at the end of a run); Play on the selected row, Pause toggling, Enter, Next, Prev, Stop; the progress growing; the window closed while a track plays (the sound goes on, no fault, the reopened window shows the same track); minimised (playback continues, `dd_repaints` stops); a track deleted after the queue was made (a console message, the next one plays); the last track ending (stopped, no title); `desktop bench` with the player open and nothing changing (idle poll: 0 repaints, 0 pixels); the codec playing 48 kHz at 40 000 to 56 000 frames per wall second; the injector procedure for a disk that already has `/APPS`; a player that does not open is a FAIL line; 4 drags of the window during playback with 0 underruns (QEMU's HD Audio model, not real hardware); Play on the paused track's row resuming it and on another row playing that row; one hart under `-icount`, a document of 4 000 lists of 1 024 rows within 800 000 instructions a pass and a `/MUSIC` over 128 entries reported once |
 | `test_doldoc.py` | 74 | DolDoc windows pixel for pixel against a model of the layout and painting: `doc open` and Enter in the browser, checkbox and tree clicks, `open:` loading and its refusals (`..`, `/`, empty, sub-folders), scrolling with keys and the wheel (three lines a notch, clamped at both ends, a short document stays), clicks after scrolling and after dragging the grip, a binary file, memory given back on close; the five sprites at several sizes and cut by the window edge, the sprite marks, justified paragraphs and their reflow |
 | `test_services.py` | 57 | live elements pixel for pixel: markers for unknown services, repaint within 200 ms of exactly the element's rectangle, a value cut to its box, nothing repainted or composed for 3 s, BAR clamped (0, 500, 1000, over, negative, text), LIST by click and arrows with its ends, the selected row as an argument, Enter, an unknown action, a minimised window not polled and right when restored, `doc set` limits |
 | `test_player_audio.py` | 44 | the audio and files services: `files.music` (only WAV files, sorted, an empty list with no `/MUSIC`, a deleted file gone within 2.5 s), the queue played in order bit for bit in the recording, a corrupt and a deleted file reported and skipped, pause inserting silence with no sample lost and the position held, stop, next on the last track, prev on the first and on others, bad and out-of-range rows, services that cannot write |
-| `test_doldoc_host.py` | 215 | the DolDoc parser, layout, line breaker and sprites built on the host with AddressSanitizer and UBSan: 20 000 fuzzed documents with out-of-memory injection, `dd_justify` against a brute force over every set of breaks, justified layout from the rules, `surf_line` and `dd_sprite` on surfaces ringed by guard words (clipping equals drawing on a larger canvas, any size or position is safe) |
-| `test_app_logic.py` | 81 | logic in apps: the seeded Counter pixel for pixel through Add and Reset (one and two digits), a second app that needs the busy cell refused with a message and nothing opened while a plain document app still opens, close frees the cell; the events a cell reads exactly (`0x40000000 \| n`, n up to 0x3FFFFFFF, an n over it an error marker); a numeric button with no cell; a hostile cell's `doc_set` with pointers into the kernel, into its code, wrapping the address space, null, an empty name, 64-byte strings (all refused, once on the console, the kernel up), a value that looks like markup shown as plain text with no button, service names that run nothing, another document's VAL of the same name untouched; the 17th name refused once; a tight `doc_set` loop with the console answering within 0.3 s and the repaints and composed pixels bounded by the 10 Hz poll; a cell that finished or faulted leaving its window with frozen values, a canvas app and a second document on the same cell unable to write into the older one, and closing the older window not stopping the newer app; a BAR driven by `doc_set` ("500", a non-number, a negative); `open:` to another page with the cell running (values kept, a numeric button still reaching the cell); a `MAIN.HQ` that does not compile; the Start menu coming back with the reason when the cell is busy, pixel for pixel; a name filling the last bytes of the cell's arena refused |
+| `test_doldoc_host.py` | 225 | the DolDoc parser, layout, line breaker and sprites, and the audio queue and music listing over a fake volume, built on the host with AddressSanitizer and UBSan: the 64 live elements of a document, a queue where no track starts stopping after one pass, Play before the poll saw a track end, resuming by name, the rescan at row 0; 20 000 fuzzed documents with out-of-memory injection, `dd_justify` against a brute force over every set of breaks, justified layout from the rules, `surf_line` and `dd_sprite` on surfaces ringed by guard words (clipping equals drawing on a larger canvas, any size or position is safe) |
+| `test_app_logic.py` | 89 | logic in apps: the seeded Counter pixel for pixel through Add and Reset (one and two digits), a second app that needs the busy cell refused with a message and nothing opened while a plain document app still opens, close frees the cell; the events a cell reads exactly (`0x40000000 \| n`, n up to 0x3FFFFFFF, an n over it an error marker); a numeric button with no cell; a hostile cell's `doc_set` with pointers into the kernel, into its code, wrapping the address space, null, an empty name, 64-byte strings (all refused, once on the console, the kernel up), a value that looks like markup shown as plain text with no button, service names that run nothing, another document's VAL of the same name untouched; the 17th name refused once; a tight `doc_set` loop with the console answering within 0.3 s and the repaints and composed pixels bounded by the 10 Hz poll; a cell that finished or faulted leaving its window with frozen values, a canvas app and a second document on the same cell unable to write into the older one, and closing the older window not stopping the newer app; a BAR driven by `doc_set` ("500", a non-number, a negative); `open:` to another page with the cell running (values kept, a numeric button still reaching the cell); a `MAIN.HQ` that does not compile; the Start menu coming back with the reason when the cell is busy, pixel for pixel; a name filling the last bytes of the cell's arena refused; a `MAIN.HQ` that used to stop hart 0 while it compiled (a token nothing consumes, 3000 parentheses, 66 locals) ending in a compile error and a console that answers |
 | `test_apps.py` | 16 | apps in cells: input events exactly, the window pixel for pixel, the console free while an app sleeps, close stops it, the PMP stops a hostile app |
 
 Faults put in on purpose in the player's suite (each makes its check fail and was
@@ -575,7 +581,12 @@ name makes 5 checks fail.
   (48 kHz stream: 47 997 frames played per second; 44.1 kHz: 44 106) and
   `test_player.py` asserts it within 40 000 to 56 000.
 - One sound at a time; a WAV file is read into memory whole (heap 128 MiB).
-- Size: the image's `.text` (268 KiB) and `.rodata` (113 KiB) are 381 KiB as `make` prints them (the ELF is 765 856 bytes); the core's README quoted 343 KiB, which was measured before the file browser, documents and apps existed. Logic in apps added about 5 KiB.
+- A WAV started from the file browser or with `audio start` while the queue plays leaves the Player showing `stopped`; its Stop button still stops the sound.
+- `files.music` looks at the first 128 entries of `/MUSIC` and lists at most 64 files; past 128 a console line says so, once.
+- A document keeps 64 live elements (VAL, BAR, LIST); the rest are red `[too many live elements]` markers. A LIST longer than the window is compared only for the rows that fit, so a change off screen shows when those rows come into view.
+- "Repaint within 200 ms" in `test_services.py` proves that the poll fired: the harness reads the repaint count over the console, which takes longer than that, so it is not a measure of the latency.
+- A document app's cell has a watchdog of 10 minutes (`APPS_TIMEOUT_MS`), like a canvas app's: its program is stopped then and the window stays with its values frozen.
+- Size: the image's `.text` (268 KiB) and `.rodata` (113 KiB) are 381 KiB as `make` prints them (the ELF is 771 432 bytes); the core's README quoted 343 KiB, which was measured before the file browser, documents and apps existed. Logic in apps added about 5 KiB.
 - Logic in apps: a cell has no formatting call and no memory access but its own data (numbers become text by hand, as the Counter does); an app with a `MAIN.HQ` needs a free cell, so under QEMU's 4 harts only one such app runs at a time; the cell's `doc_set` values are text, 16 names per document, and there is no way to read a value back or to change a document's layout from the cell.
 - Apps: one per cell hart, so one at a time under QEMU's 4 harts (harts 0-2 are the kernel, a helper and the key hart); no sound from an app (its beeps go to the console speaker), no app windows larger than the 320x240 canvas.
 - Only the boot hart draws on the screen; output of the other harts reaches
