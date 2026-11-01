@@ -11,7 +11,8 @@
 // becomes a visible DD_ERROR entry, never silence and never a crash.
 //
 // Tags: RED GREEN BLUE YELLOW CYAN MAGENTA WHITE GOLD EMERALD (text colour),
-// JU,0 / JU,1 (justify), BT,"label","action", LK,"label","action",
+// JU,0 / JU,1 (justify), BT,"label","action" or BT,"label",n (n: 0..0x3FFFFFFF, an
+// event for the document's cell, see launcher.h), LK,"label","action",
 // CB,"label",id[,0|1], TR,"title", SP,"name"[,w[,h]] (name: cross, torus,
 // terminal, files or audio; any other name is an error),
 // APP,"title"[,sprite] (document metadata, no entry),
@@ -24,6 +25,7 @@
 #define DD_TITLE_MAX    32             // APP title, with its NUL
 #define DD_ACTION_MAX   128            // action string, with its NUL
 #define DD_NUM_MAX      2147483647     // largest number in a tag
+#define DD_ACTION_NUM_MAX 0x3FFFFFFF   // largest n of BT,"label",n: below CELL_IN_ACTION
 #define DD_VAL_DEFAULT  24             // characters a VAL reserves unless its tag says (1..DD_TEXT_MAX)
 
 typedef enum {
@@ -36,9 +38,10 @@ typedef struct {
     char   text[DD_TEXT_MAX + 1];      // text, label, title, name or sprite name
     char   action[DD_ACTION_MAX];      // BT and LK: the action string
     U32    fg, bg;                     // bg 0: transparent
-    I32    num;                        // CB: id; BAR: width; LIST: rows; SP: DD_SP_* id; VAL: characters
+    I32    num;                        // CB: id; BAR: width; LIST: rows; SP: DD_SP_* id; VAL: characters; numeric BT: n
     Bool   checked;                    // CB: initial state
     Bool   collapsed;                  // TR: folded
+    Bool   numeric;                    // BT,"label",n: no action string, num is n (an event for the cell)
     I32    x, y, w, h;                 // layout; SP: the size asked for (24 x 24 default)
     U32    seg0, segn;                 // layout: a TEXT in a justified paragraph is segn
                                        // pieces d->segs[seg0..], painted where they say
@@ -53,6 +56,7 @@ typedef struct {
     I32            level;              // BAR: 0..1000
     I32            sel, top;           // LIST: selected row (-1: none), first row shown
     U32            sig;                // LIST: a hash of the rows shown
+    Bool           cell;               // VAL, BAR: the value is the document's cell's (text), not a service's
 } DdLive;
 
 // Sprite ids (SP entries, and the CB and TR marks). 0 and unknown ids draw nothing.
@@ -187,6 +191,16 @@ U0      dd_shell_register(U0);              // doc open <file.DD>, doc status, d
 // (only the element, only the part on screen) what changed. A service that
 // does not exist yet is looked up again at every poll.
 U0 dd_poll(U0);
+
+// Logic in a cell (src/apps.c starts the cell, see apps.h). A document can have one cell: BT,"label",n
+// sends it the event CELL_IN_ACTION | n, and its doc_set(name, value) calls store values (at most 16
+// names of 63 characters, values of 63, in the window's own table) that VAL and BAR show before they
+// look for a service of that name. Only that document sees them. A value is text and nothing else: it
+// is never parsed as markup and never runs an action. Storing does not repaint; the 10 Hz poll does.
+Bool dd_is_doc(const Window* w);
+U0   dd_cell_attach(Window* w, U32 cell, U32 gen);        // gen: cell_app_generation of the job
+Bool dd_cell_set(Window* w, U32 cell, U32 gen, const char* name, const char* value);   // FALSE: refused
+U0   dd_cell_ended(Window* w, const char* how);            // status line: the values are frozen
 U0 dd_poll_now(U0);                        // the same pass with no 100 ms limit (desktop bench)
 extern U64 dd_repaints;                     // element repaints since boot
 

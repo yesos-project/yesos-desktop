@@ -29,6 +29,44 @@ const LauncherDefault launcher_defaults[] = {
       "$$BT,\"Play\",\"audio.play\"$$ $$BT,\"Pause\",\"audio.pause\"$$ $$BT,\"Stop\",\"audio.stop\"$$ "
       "$$BT,\"Prev\",\"audio.prev\"$$ $$BT,\"Next\",\"audio.next\"$$\n"
       "Up and Down choose a track, Enter plays it.\n" },
+    // Logic in an app: APP.DD is the document, MAIN.HQ runs in a cell of its own. Add sends the cell
+    // the event 0x40000001 (CELL_IN_ACTION | 1), Reset 0x40000002; the cell answers with
+    // doc_set("count", text), which the VAL shows. The cell makes the text itself: there is no
+    // formatting call in a cell, so it packs the digits into the 8 bytes of a string it owns.
+    { "COUNTER", "APP.DD",
+      "$$APP,\"Counter\",1$$"
+      "Counter: $$VAL,\"count\",8$$\n"
+      "$$BT,\"Add\",1$$ $$BT,\"Reset\",2$$\n"
+      "The buttons send events to the program in MAIN.HQ, which runs in an isolated cell.\n" },
+    { "COUNTER", "MAIN.HQ",
+      "U0 Show(I64 n) {\n"
+      "    I64 s = \"                \";\n"
+      "    I64 len = 1;\n"
+      "    I64 t = n;\n"
+      "    while (t >= 10) { t = t / 10; len = len + 1; }\n"
+      "    I64 packed = 0;\n"
+      "    I64 i = len - 1;\n"
+      "    I64 m = n;\n"
+      "    while (i >= 0) {\n"
+      "        packed = packed | ((48 + m % 10) << (8 * i));\n"
+      "        m = m / 10;\n"
+      "        i = i - 1;\n"
+      "    }\n"
+      "    s[0] = packed;\n"
+      "    s[1] = 0;\n"
+      "    doc_set(\"count\", s);\n"
+      "}\n"
+      "U0 Main() {\n"
+      "    I64 n = 0;\n"
+      "    Show(0);\n"
+      "    while (1) {\n"
+      "        I64 e = input();\n"
+      "        if (e == 0x40000001 && n < 9999999) { n = n + 1; Show(n); }\n"
+      "        if (e == 0x40000002) { n = 0; Show(0); }\n"
+      "        SleepMS(20);\n"
+      "    }\n"
+      "}\n"
+      "Main();\n" },
 };
 
 const U32 launcher_default_count = sizeof(launcher_defaults) / sizeof(launcher_defaults[0]);

@@ -7,6 +7,7 @@
 // ============================================================================
 
 #include "launcher.h"
+#include "apps.h"
 #include "desktop.h"
 #include "files.h"
 #include "font.h"
@@ -33,6 +34,7 @@ static App      s_app[LAUNCHER_MAX];
 static U32      s_napps;
 static VFSEntry s_ent[SCAN_MAX];           // /APPS
 static VFSEntry s_sub[VFS_MAX_DIR_ENTRIES]; // one app's folder
+static U32      s_sub_n;                    // entries in s_sub
 static U8       s_idx[SCAN_MAX];
 static char     s_src[MENU_SRC_MAX];
 
@@ -101,6 +103,7 @@ static Bool check_app(const char* name, char* path, char* label, U32* sprite, ch
     if (!safe_name(name)) { ksnprintf(why, why_max, "unsafe name"); return FALSE; }
     ksnprintf(path, VFS_MAX_PATH, LAUNCHER_APPS_DIR "/%s", name);
     U32 got = vfs_list_dir(path, s_sub, VFS_MAX_DIR_ENTRIES);
+    s_sub_n = got;
     const VFSEntry* f = NULL;
     for (U32 i = 0; i < got && !f; i++)
         if (s_sub[i].type == VFS_TYPE_FILE && StrICmp(s_sub[i].name, "APP.DD") == 0) f = &s_sub[i];
@@ -172,8 +175,27 @@ static Window* run_app(const char* name, char* why, U32 why_max) {
     else if (!safe_name(name)) ksnprintf(why, why_max, "not a valid app name");
     else if (desktop_state()->count >= WIN_MAX) ksnprintf(why, why_max, "no room: all %u windows are in use", (U64)WIN_MAX);
     else if (check_app(name, path, label, &sprite, why, why_max)) {
+        // MAIN.HQ next to APP.DD is the app's logic: it needs a cell. Start it first, so a busy cell
+        // is said before anything opens; a plain document app needs none.
+        I32 cell = -1;
+        const VFSEntry* main_hq = NULL;
+        for (U32 i = 0; i < s_sub_n && !main_hq; i++)   // check_app listed the folder in s_sub
+            if (s_sub[i].type == VFS_TYPE_FILE && StrICmp(s_sub[i].name, "MAIN.HQ") == 0) main_hq = &s_sub[i];
+        if (main_hq) {
+            char main_path[VFS_MAX_PATH];
+            ksnprintf(main_path, sizeof(main_path), LAUNCHER_APPS_DIR "/%s/%s", name, main_hq->name);
+            cell = apps_cell_start(main_path, name, why, why_max);
+            if (cell < 0) {
+                kprintf("[LAUNCHER] cannot run %s: %s\n", shown(name), why);
+                return NULL;
+            }
+        }
         Window* w = dd_open(path, why, why_max);           // its folder is the base of its open: links
-        if (w) return w;
+        if (w) {
+            if (cell >= 0) apps_bind_doc(cell, w, name);
+            return w;
+        }
+        apps_cell_abandon(cell);                           // the document did not open: no half-started app
     }
     kprintf("[LAUNCHER] cannot run %s: %s\n", shown(name), why);
     return NULL;

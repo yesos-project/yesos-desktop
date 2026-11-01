@@ -54,7 +54,7 @@ W, H = 1024, 768
 RATE = 48000
 COLS, ROWS = 72, 24
 STATUS = "/APPS/PLAYER/APP.DD"
-APPS = [("ABOUT", "About", 2), ("PLAYER", "Player", 9)]
+APPS = [("ABOUT", "About", 2), ("COUNTER", "Counter", 1), ("PLAYER", "Player", 9)]
 TRACKS = {"A.WAV": 30, "B.WAV": 30, "C.WAV": 4, "D.WAV": 15}      # seconds
 
 
@@ -263,7 +263,7 @@ def main():
 def run(vm, shot, d_files=None):
     if True:
         check(vm.wait_for("YesOS [", 90), "system boots with display, keyboard, tablet and audio")
-        check(vm.output().count("[LAUNCHER] wrote 2 default file(s) to /APPS") == 1, "no /APPS: About and Player are written")
+        check(vm.output().count("[LAUNCHER] wrote 4 default file(s) to /APPS") == 1, "no /APPS: About, Counter (two files) and Player are written")
         s = tw.Session(vm)
         s.point(1000, 600)
         con = tw.Win(0, 40, 40, tw.COLS, tw.ROWS, tw.TITLE, closable=False)

@@ -942,6 +942,15 @@ def main():
     check(entry('$$MAGENTA$$$$CB,"c",1$$').fg == 0x00FF55FF, "checkbox takes the current colour tag")
     e = entry('$$BT,"Go","open:A.DD"$$')
     check((e.kind, e.text, e.action) == ("BUTTON", "Go", "open:A.DD"), "BT: label and action")
+    e = entry('$$BT,"Go",5$$')
+    check((e.kind, e.text, e.action, e.num) == ("BUTTON", "Go", "", 5), "BT with a number: no action string, n kept (an event for the cell)")
+    check(entry('$$BT,"Go",0$$').num == 0 and entry('$$BT,"Go",1073741823$$').num == 1073741823
+          and entry('$$BT,"Go",1073741823$$').kind == "BUTTON", "BT with a number: 0 and the largest n (below 0x40000000) are buttons")
+    for bad in ('$$BT,"Go",1073741824$$', '$$BT,"Go",99999999999$$', '$$BT,"Go",-1$$', '$$BT,"Go",5x$$', '$$BT,"Go",$$',
+                '$$BT,"Go",5,6$$', '$$BT,"Go", 5$$', '$$LK,"Go",5$$'):
+        check(kinds(bad) == ["ERROR"], f"BT with a number out of range or malformed is an error marker: {bad!r}")
+    e = entry('$$BT,"Go","5"$$')
+    check((e.action, e.num) == ("5", 0), "BT with the string \"5\" is still an action name, not a number")
     e = entry('$$LK,"Docs","open:B.DD"$$')
     check((e.kind, e.text, e.action) == ("LINK", "Docs", "open:B.DD"), "LK: label and action")
     e = entry('$$CB,"x",12,1$$')

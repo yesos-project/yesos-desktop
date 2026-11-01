@@ -381,14 +381,16 @@ def boot_seed(tmpdir):
         if not r.ok:
             return
         boot = vm.output()
-        check(boot.count("[LAUNCHER] wrote 2 default file(s) to /APPS") == 1, "no /APPS: the default apps (About, Player) are written once, at boot")
+        check(boot.count("[LAUNCHER] wrote 4 default file(s) to /APPS") == 1,
+              "no /APPS: the default apps (About, Counter with its MAIN.HQ, Player) are written once, at boot")
         got = vm.since(vm.send("apps", 2))
-        check('  ABOUT  "About"' in got and '  PLAYER  "Player"' in got and "2 app(s) in /APPS" in got, "the default About and Player apps are listed")
+        check('  ABOUT  "About"' in got and '  COUNTER  "Counter"' in got and '  PLAYER  "Player"' in got and "3 app(s) in /APPS" in got,
+              "the default About, Counter and Player apps are listed")
         r.s.clear_terminal()
         r.start()
         mid = max(windows(vm))
-        mw, md = menu([("ABOUT", "About", 2), ("PLAYER", "Player", 9)], mid)
-        r.screen([r.con, mw], mid, "the menu with the built-ins, About and Player")
+        mw, md = menu([("ABOUT", "About", 2), ("COUNTER", "Counter", 1), ("PLAYER", "Player", 9)], mid)
+        r.screen([r.con, mw], mid, "the menu with the built-ins, About, Counter and Player")
         r.click_entry(mw, md, "app:ABOUT")
         w = windows(vm)
         aid = max(w)
@@ -413,14 +415,14 @@ def boot_seed(tmpdir):
     # Second boot on the same image: the default is on the RedSea volume, and the user's edit is not overwritten.
     with open(disk, "rb") as f:
         names = [e["name"].upper() for e in redsea_injector.read_entries(f, redsea_injector.read_superblock(f))]
-    check("APPS/ABOUT/APP.DD" in names and "APPS/PLAYER/APP.DD" in names, f"the default apps are on the RedSea volume after the first boot ({[n for n in names if 'APPS' in n]})")
+    check("APPS/ABOUT/APP.DD" in names and "APPS/COUNTER/MAIN.HQ" in names and "APPS/PLAYER/APP.DD" in names, f"the default apps are on the RedSea volume after the first boot ({[n for n in names if 'APPS' in n]})")
     r = Rig(tmpdir, "seed2", disk)
     try:
         if not r.ok:
             return
         check("[LAUNCHER] wrote" not in r.vm.output(), "second boot: /APPS is on the disk, nothing is written")
         got = r.vm.since(r.vm.send("apps", 2))
-        check('  ABOUT  "Edited"' in got and "2 app(s) in /APPS" in got, "second boot: the user's edit of ABOUT survived (not overwritten by the default)")
+        check('  ABOUT  "Edited"' in got and "3 app(s) in /APPS" in got, "second boot: the user's edit of ABOUT survived (not overwritten by the default)")
     finally:
         r.stop()
 

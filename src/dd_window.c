@@ -7,6 +7,7 @@
 // ============================================================================
 
 #include "doldoc.h"
+#include "apps.h"
 #include "files.h"
 #include "kprintf.h"
 #include "memory.h"
@@ -27,12 +28,26 @@ U64 dd_repaints;
 static U32 s_bound;                    // document windows with at least one live element
 static U64 s_next_poll;                // uptime (ms) of the next poll
 
+#define CELL_VALS  16                  // values a document's cell can set
+#define CELL_NAME  64                  // longest name 63, with the NUL
+#define CELL_VAL   64                  // longest value 63
+
+typedef struct {
+    char name[CELL_NAME];
+    char val[CELL_VAL];
+} CellVal;
+
 typedef struct {
     Dd*   d;
     char  dir[VFS_MAX_PATH];           // folder of the document; "" when there is none
     char  label[VFS_MAX_PATH];         // shown in the status line: the path, or the title given
     I32   scroll;                      // pixels the document is scrolled up
     char  msg[96];                     // status line; empty: the label
+    I32   cell;                        // the cell that runs this document's logic, -1 if none
+    U32   gen;                         // which job of that cell (cell_app_generation when it was bound)
+    CellVal cv[CELL_VALS];             // the values that cell set (doc_set); bound names look here first
+    U32   ncv;
+    Bool  cv_full;                     // the overflow was reported
 } DdWin;
 
 static U0 copy(char* out, U32 max, const char* in) {
@@ -121,28 +136,42 @@ static U32 list_sig(const DdLive* L, I32 rows) {
     return h;
 }
 
-// Reads the service again. TRUE if what the element shows has changed.
-static Bool refresh(const DdEntry* e, DdLive* L) {
+static const CellVal* cell_val(const DdWin* dw, const char* name) {
+    for (U32 i = 0; i < dw->ncv; i++)
+        if (StrCmp(dw->cv[i].name, name) == 0) return &dw->cv[i];
+    return NULL;
+}
+
+// Reads the value again: the document's cell's first (VAL and BAR), then the service.
+// TRUE if what the element shows has changed.
+static Bool refresh(const DdWin* dw, const DdEntry* e, DdLive* L) {
     Bool changed = FALSE;
-    if (!L->item) {                                        // a service that appears later is picked up
-        L->item = svc_find(e->text);
-        if (!L->item) return FALSE;
-        changed = TRUE;
-    }
     char buf[DD_TEXT_MAX + 1];
-    if (e->kind == DD_LIST) {
-        if (L->sel >= 0 && !dd_list_row(L, (U32)L->sel, buf)) { L->sel = -1; changed = TRUE; }
-        while (L->top > 0 && !dd_list_row(L, (U32)(L->top + e->num - 1), buf)) {   // a shorter list: no empty rows at the end
-            L->top--;
+    const CellVal* cv = e->kind == DD_LIST ? NULL : cell_val(dw, e->text);
+    if (cv) {
+        if (!L->cell) { L->cell = TRUE; changed = TRUE; }
+        copy(buf, sizeof(buf), cv->val);                   // plain text: never parsed, never an action
+    } else {
+        L->cell = FALSE;
+        if (!L->item) {                                    // a service that appears later is picked up
+            L->item = svc_find(e->text);
+            if (!L->item) return FALSE;
             changed = TRUE;
         }
-        U32 sig = list_sig(L, e->num);
-        if (sig != L->sig) { L->sig = sig; changed = TRUE; }
-        return changed;
+        if (e->kind == DD_LIST) {
+            if (L->sel >= 0 && !dd_list_row(L, (U32)L->sel, buf)) { L->sel = -1; changed = TRUE; }
+            while (L->top > 0 && !dd_list_row(L, (U32)(L->top + e->num - 1), buf)) {   // a shorter list: no empty rows at the end
+                L->top--;
+                changed = TRUE;
+            }
+            U32 sig = list_sig(L, e->num);
+            if (sig != L->sig) { L->sig = sig; changed = TRUE; }
+            return changed;
+        }
+        buf[0] = '\0';
+        if (L->item->value) L->item->value(buf, sizeof(buf));
+        buf[sizeof(buf) - 1] = '\0';
     }
-    buf[0] = '\0';
-    if (L->item->value) L->item->value(buf, sizeof(buf));
-    buf[sizeof(buf) - 1] = '\0';
     if (e->kind == DD_BAR) {
         I32 level = dd_bar_value(buf);
         if (level != L->level) { L->level = level; changed = TRUE; }
@@ -155,7 +184,7 @@ static Bool refresh(const DdEntry* e, DdLive* L) {
 }
 
 // Gives every VAL, BAR and LIST of d its DdLive (out of memory: none, and they paint nothing).
-static U0 bind(Dd* d) {
+static U0 bind(const DdWin* dw, Dd* d) {
     U32 n = 0;
     for (U32 i = 0; i < d->count; i++)
         if (d->e[i].kind == DD_VALUE || d->e[i].kind == DD_BAR || d->e[i].kind == DD_LIST) n++;
@@ -172,7 +201,7 @@ static U0 bind(Dd* d) {
         L->level = -1;
         L->sig = 0;
         e->live = ++d->nlive;
-        refresh(e, L);
+        refresh(dw, e, L);
     }
 }
 
@@ -181,7 +210,7 @@ static U0 adopt(DdWin* dw, Dd* d) {
     if (dw->d && dw->d->nlive) s_bound--;
     dd_free(dw->d);
     dw->d = d;
-    bind(d);
+    bind(dw, d);
     if (d->nlive) s_bound++;
 }
 
@@ -299,9 +328,60 @@ static U0 run_action(Window* w, const char* action) {
     kprintf("[DOC] action not available yet: %s\n", action);
 }
 
+static Bool doc_key(Window* w, U32 key);
+
+// BT,"label",n: event n for the document's cell, or a message if it has none running.
+static U0 run_number(Window* w, U32 n) {
+    DdWin* dw = (DdWin*)w->data;
+    if (apps_doc_action(dw->cell, dw->gen, n)) return;
+    ksnprintf(dw->msg, sizeof(dw->msg), "no app is running for button %u", (U64)n);
+    draw(w);
+}
+
+// ---- the cell of a document ----------------------------------------------------------------
+
+Bool dd_is_doc(const Window* w) {
+    return w && w->on_key == doc_key && w->data;
+}
+
+U0 dd_cell_attach(Window* w, U32 cell, U32 gen) {
+    DdWin* dw = (DdWin*)w->data;
+    dw->cell = (I32)cell;
+    dw->gen = gen;
+}
+
+// doc_set: stores name = value, nothing else; the poll shows it (at most every 100 ms). FALSE: refused.
+Bool dd_cell_set(Window* w, U32 cell, U32 gen, const char* name, const char* value) {
+    if (!dd_is_doc(w)) return FALSE;
+    DdWin* dw = (DdWin*)w->data;
+    if (dw->cell != (I32)cell || dw->gen != gen) return FALSE;
+    CellVal* c = (CellVal*)cell_val(dw, name);
+    if (!c) {
+        if (dw->ncv >= CELL_VALS) {
+            if (!dw->cv_full) {
+                dw->cv_full = TRUE;
+                kprintf("[DOC] window %u: the app's %u values are all in use; new names are refused\n", (U64)w->id,
+                        (U64)CELL_VALS);
+            }
+            return FALSE;
+        }
+        c = &dw->cv[dw->ncv++];
+        copy(c->name, sizeof(c->name), name);
+    }
+    copy(c->val, sizeof(c->val), value);
+    return TRUE;
+}
+
+// The app ended on its own (or was stopped): the values stay as they are.
+U0 dd_cell_ended(Window* w, const char* how) {
+    if (!dd_is_doc(w)) return;
+    DdWin* dw = (DdWin*)w->data;
+    ksnprintf(dw->msg, sizeof(dw->msg), "app %s: values frozen", how);
+    draw(w);
+}
+
 // ---- window program ---------------------------------------------------------------------
 
-static Bool doc_key(Window* w, U32 key);
 
 static U0 doc_click(Window* w, I32 x, I32 y, Bool dbl) {
     (U0)dbl;
@@ -310,6 +390,10 @@ static U0 doc_click(Window* w, I32 x, I32 y, Bool dbl) {
     if (list_click(w, x, y + dw->scroll)) return;
     DdEntry* e = dd_hit(dw->d, x, y + dw->scroll);
     if (!e) return;
+    if (e->kind == DD_BUTTON && e->numeric) {
+        run_number(w, (U32)e->num);
+        return;
+    }
     if (e->kind == DD_BUTTON || e->kind == DD_LINK) {
         char action[DD_ACTION_MAX];                        // the entry is freed if the action loads a document
         copy(action, sizeof(action), e->action);
@@ -359,6 +443,7 @@ static Bool doc_key(Window* w, U32 key) {
         if (!L || L->sel < 0) return TRUE;
         for (U32 i = 0; i < dw->d->count; i++) {
             if (dw->d->e[i].kind != DD_BUTTON) continue;
+            if (dw->d->e[i].numeric) { run_number(w, (U32)dw->d->e[i].num); break; }
             char action[DD_ACTION_MAX];
             copy(action, sizeof(action), dw->d->e[i].action);
             run_action(w, action);
@@ -387,7 +472,7 @@ U0 dd_poll_now(U0) {
         DdWin* dw = (DdWin*)w->data;
         for (U32 i = 0; dw && i < dw->d->nlive; i++) {
             DdLive* L = &dw->d->live[i];
-            if (refresh(&dw->d->e[L->entry], L)) repaint_live(w, L);
+            if (refresh(dw, &dw->d->e[L->entry], L)) repaint_live(w, L);
         }
     }
 }
@@ -410,6 +495,7 @@ static U0 doc_close(Window* w) {
     DdWin* dw = (DdWin*)w->data;
     if (!dw) return;
     if (dw->d && dw->d->nlive) s_bound--;
+    if (dw->cell >= 0) apps_doc_closed(w->id, (U32)dw->cell, dw->gen);   // stops its cell
     dd_free(dw->d);
     Free(dw);
     w->data = NULL;
@@ -425,6 +511,7 @@ static Window* make_window(Dd* d, const char* dir, const char* label, const char
         return NULL;
     }
     MemSet(dw, 0, sizeof(*dw));
+    dw->cell = -1;
     adopt(dw, d);
     if (dir) copy(dw->dir, sizeof(dw->dir), dir);
     copy(dw->label, sizeof(dw->label), label);

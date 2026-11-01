@@ -58,7 +58,7 @@ static U0 paint_live(Dd* d, const DdEntry* e, Surface* s, I32 x, I32 y) {
     const DdLive* L = &d->live[e->live - 1];
     I32 rows = e->kind == DD_LIST ? e->num : 1;
     surf_fill(s, x, y, e->w, e->h, WIN_PAPER);
-    if (!L->item) {                                        // no such service: say so, cut to the box
+    if (!L->item && !L->cell) {                            // no such service: say so, cut to the box
         char m[DD_MARKER_MAX];
         marker(e, m);
         Surface box = surf_view(s, x, y, e->w, e->h);

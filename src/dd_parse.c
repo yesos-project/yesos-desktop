@@ -54,6 +54,7 @@ static U0 entry_init(DdEntry* e, DdKind kind, U32 fg, U32 bg) {
     e->num = 0;
     e->checked = FALSE;
     e->collapsed = FALSE;
+    e->numeric = FALSE;
     e->x = e->y = e->w = e->h = 0;
     e->seg0 = e->segn = 0;
     e->live = 0;
@@ -230,11 +231,20 @@ static Bool do_tag(Parser* p, const char* t, size_t len) {
     }
     if (StrCmp(name, "BT") == 0 || StrCmp(name, "LK") == 0) {
         Bool button = name[0] == 'B';
-        if (!str_arg(&c, s1, DD_TEXT_MAX) || !comma(&c) || !str_arg(&c, s2, DD_ACTION_MAX - 1) || !at_end(&c)) return FALSE;
+        if (!str_arg(&c, s1, DD_TEXT_MAX) || !comma(&c)) return FALSE;
+        Bool numeric = button && c.p < c.e && *c.p >= '0' && *c.p <= '9';   // BT,"label",n: an event for the cell
+        if (numeric) {
+            if (!num_arg(&c, &n2, DD_ACTION_NUM_MAX) || !at_end(&c)) return FALSE;
+            s2[0] = 0;
+        } else if (!str_arg(&c, s2, DD_ACTION_MAX - 1) || !at_end(&c)) {
+            return FALSE;
+        }
         e = add(p, button ? DD_BUTTON : DD_LINK, button ? DD_C_BLACK : DD_C_LINK, button ? DD_C_GRAY : 0);
         if (e) {
             set_text(e, s1);
             for (U32 i = 0; (e->action[i] = s2[i]) != 0; i++) {}
+            e->numeric = numeric;
+            e->num = numeric ? n2 : 0;
         }
         return TRUE;
     }

@@ -41,6 +41,7 @@ own tests.
 | **Apps in windows**: HolyQ programs run in an isolated PMP cell, each in its own window, with keys and pointer through `input()` | `src/apps.c` |
 | **DolDoc documents** (`.DD`): text with `$$TAG$$` markup (colours, buttons, links, checkboxes, trees, vector sprites, `$$JU,1$$` justified text, error markers) parsed to a bounded list of entries, laid out, painted and shown in a scrollable window; `open:NAME` loads a document of the same folder. **Live elements**: `$$VAL$$`, `$$BAR$$` and `$$LIST$$` bound by name to a service table, polled at 10 Hz only for windows that are on screen, repainting only the element that changed | `src/dd_parse.c`, `src/dd_layout.c`, `src/dd_justify.c`, `src/dd_sprite.c`, `src/dd_paint.c`, `src/dd_window.c`, `src/svc.c` |
 | **Applications and the Start menu**: an app is a folder `/APPS/NAME/` with an `APP.DD` (its first line `$$APP,"Title",sprite$$`); no rebuild. The folders are scanned at boot and each time the **Start** button opens the menu, a DolDoc document made from the scan (Console, Files, then the apps by name, at most 32); a folder that is not an app is skipped with one console line (plain `.HQ` files are not reported). The APP line has one grammar, shared with the document parser (`dd_app_line`). Default apps are written to `/APPS` on the first boot only. Names and titles from the disk cannot inject markup into the menu | `src/launcher.c`, `src/launcher_apps.c` |
+| **Logic in apps**: a document app with a `MAIN.HQ` next to its `APP.DD` runs that program in a PMP cell with no window of its own. `$$BT,"label",n$$` sends the cell the event `0x40000000 \| n` (read with `input()`); the cell's `doc_set(name, value)` sets a value that `$$VAL$$` and `$$BAR$$` of that document show before they look for a service. The cell is hostile: its pointers and strings are checked by the core, a value is plain text (never markup, never an action) and a cell can only ever reach its own document. The seeded **Counter** app is the example | `src/apps.c`, `src/dd_window.c`, `src/launcher.c`, `src/launcher_apps.c` |
 | **Player**: an application with no code of its own, `/APPS/PLAYER/APP.DD`, one document: a `$$LIST$$` of `files.music`, the track and state as `$$VAL$$`, the position as `$$BAR$$` (not clickable), and Play, Pause, Stop, Prev and Next buttons that run `audio.*`. Enter plays the selected row (Play is the first button), Up and Down choose. Closing its window leaves the sound playing; opening it again shows the same track; minimised, nothing is repainted. No file in `src/` names it except its text in the default-apps table | `src/launcher_apps.c` |
 | **HD Audio**: tones, WAV files bit for bit, other rates resampled to the codec's, playback in the background with pause and position. **Audio and files services** for documents: a 64-track play queue (`audio.play`, `.pause`, `.stop`, `.next`, `.prev`; values `audio.title`, `.state`, `.pos`) and `files.music` (the `.WAV` files of `/MUSIC`, sorted); read only | `src/hda.c`, `src/wav.c`, `src/audio_shell.c`, `src/svc_audio.c`, `src/svc_files.c` |
 | **Keyboard and tablet** (virtio): US and Spanish layouts with dead keys, a pointer | `src/input.c` |
@@ -59,7 +60,7 @@ make                     # yesos.elf (757 096 bytes, text 385 236; 752 848 and 3
 make run-gui             # the screen in a window (UI=gtk, or UI=sdl): type there or in the terminal
 make run                 # serial console only (Ctrl-A X to quit), sound via PulseAudio
 make run AUDIO=none      # the same without sound (or AUDIO=pipewire, alsa)
-make test                # tools/test_*.py: desktop, audio, display, input, window, files, fileops, ... services, player_audio, launcher, player
+make test                # tools/test_*.py: desktop, audio, display, input, window, files, fileops, ... services, player_audio, launcher, player, app_logic
 ```
 
 The default apps (About and the Player) are written to `/APPS` only when
@@ -274,6 +275,45 @@ window of its own, 40 x 15 characters, the size of the canvas.
 Apps        app [list]   app run <file.HQ>
 ```
 
+### Logic in a document app
+
+An app that is a folder `/APPS/NAME/` can have a `MAIN.HQ` beside its `APP.DD`.
+`apps run NAME` (or the Start menu) starts `MAIN.HQ` in a free cell first and
+then opens the document; the cell has no window of its own. So that this
+cannot leave a half-started app, the order is: no free cell, or a `MAIN.HQ`
+over 64 KiB or one the compiler rejects, and nothing opens, with the reason on
+the console (`this app needs a cell and cannot get one: all cells are busy`).
+A plain document app needs no cell and opens whatever the cell is doing.
+
+- **Events.** `$$BT,"label",n$$` (n a number, 0 to 0x3FFFFFFF; anything else is
+  an error marker) sends the cell `0x40000000 | n`, which the program reads with
+  `input()`. With no cell running (it ended, or the app has none) the button
+  does nothing but a console line and a status-line message.
+- **Values.** The program calls `doc_set("count", "12")`. The document's `VAL` and
+  `BAR` named `count` show that text; the lookup is the document's own 16 values
+  first, then the service table. Names are at most 63 bytes, values at most 63;
+  a longer one is refused whole, not cut. A 17th name is refused with one console
+  line, the 16 old names still update. Nothing is repainted by the call: it only
+  stores, and the 10 Hz poll repaints the elements that changed, so a cell calling
+  `doc_set` in a loop costs the desktop what the poll costs.
+- **Text, nothing else.** A value is drawn as the characters it is. A value
+  `$$BT,"x","sys.files"$$` shows as that text; it is not parsed and adds no button. A name
+  that is a service or an action (`audio.stop`, `shell.pick`) is only a name in
+  that document's table: it runs nothing and changes no service.
+- **One document.** The cell and the document are tied together by the cell and
+  the core's job generation (`cell_app_generation`). A later app on the same cell,
+  a canvas app or another document's, can never write into an older document,
+  and closing the older window never stops the newer app.
+- **Lifecycle.** Closing the window stops the cell and frees it. If the cell
+  finishes, faults or hits the watchdog first, the window stays, its values stay
+  as they were, the status line says `app finished: values frozen` (or `fault`)
+  and the console says so.
+
+The example is `Counter` (`src/launcher_apps.c`, written to `/APPS` on a first boot):
+an `Add` button, a `Reset` button and a `VAL`; its `MAIN.HQ` counts the events and
+makes the text itself, since there is no formatting call in a cell: it packs the digits
+into the 8 bytes of a string it owns.
+
 ## Keyboard and pointer
 
 - **virtio-input** (PCI 1AF4:1052): QEMU's `virtio-keyboard-pci`,
@@ -410,12 +450,13 @@ the newer suites, faults were put in on purpose to see them caught (below).
 | `test_fileops.py` | 24 | copy, rename, delete, new folder, every refusal, fsck, the disk after a reboot |
 | `test_resize.py` | 13 | the console shrunk and grown (by its grip) with its text kept, a plain window grown and clamped, the browser re-laid out, an app's window fixed; pixel for pixel |
 | `test_taskbar.py` | 14 | the task bar's buttons; minimise from the title bar and from the bar, restore, focus to the window below, presses where a minimised window was; pixel for pixel |
-| `test_launcher.py` | 78 | four boots: a `/APPS` of good apps (a hostile title, a title over 31 characters, an unknown and a missing sprite) and four things that are not apps (each skipped with exactly one console line); the Start menu pixel for pixel against the model, Start again and Escape closing it, a folder written while running listed the next time it opens, choosing Console, Files and an app (and `open:` staying in the app's folder), names with `/`, `..` or `$$` refused, every window in use, seven windows plus the menu; the default About and Player apps on a disk with no `/APPS` rebooted with the user's edit kept; 35 apps cut to 32, a menu taller than the screen cut and scrolled with the wheel; a disk with no RedSea volume |
+| `test_launcher.py` | 78 | four boots: a `/APPS` of good apps (a hostile title, a title over 31 characters, an unknown and a missing sprite) and four things that are not apps (each skipped with exactly one console line); the Start menu pixel for pixel against the model, Start again and Escape closing it, a folder written while running listed the next time it opens, choosing Console, Files and an app (and `open:` staying in the app's folder), names with `/`, `..` or `$$` refused, every window in use, seven windows plus the menu; the default About, Counter and Player apps on a disk with no `/APPS` rebooted with the user's edit kept; 35 apps cut to 32, a menu taller than the screen cut and scrolled with the wheel; a disk with no RedSea volume |
 | `test_player.py` | 60 | the player, end to end by clicks and keys through QMP: its document in `src/launcher_apps.c` equal to the one built from the grammar, no other file in `src/` or `include/` naming it; Start then Player; the window pixel for pixel (stopped, a row selected, paused with the bar at the held position, after a close and reopen, restored from minimised, at the end of a run); Play on the selected row, Pause toggling, Enter, Next, Prev, Stop; the progress growing; the window closed while a track plays (the sound goes on, no fault, the reopened window shows the same track); minimised (playback continues, `dd_repaints` stops); a track deleted after the queue was made (a console message, the next one plays); the last track ending (stopped, no title); `desktop bench` with the player open and nothing changing (idle poll: 0 repaints, 0 pixels); the codec playing 48 kHz at 40 000 to 56 000 frames per wall second; the injector procedure for a disk that already has `/APPS`; a player that does not open is a FAIL line; 4 drags of the window during playback with 0 underruns (QEMU's HD Audio model, not real hardware) |
 | `test_doldoc.py` | 74 | DolDoc windows pixel for pixel against a model of the layout and painting: `doc open` and Enter in the browser, checkbox and tree clicks, `open:` loading and its refusals (`..`, `/`, empty, sub-folders), scrolling with keys and the wheel (three lines a notch, clamped at both ends, a short document stays), clicks after scrolling and after dragging the grip, a binary file, memory given back on close; the five sprites at several sizes and cut by the window edge, the sprite marks, justified paragraphs and their reflow |
 | `test_services.py` | 57 | live elements pixel for pixel: markers for unknown services, repaint within 200 ms of exactly the element's rectangle, a value cut to its box, nothing repainted or composed for 3 s, BAR clamped (0, 500, 1000, over, negative, text), LIST by click and arrows with its ends, the selected row as an argument, Enter, an unknown action, a minimised window not polled and right when restored, `doc set` limits |
 | `test_player_audio.py` | 44 | the audio and files services: `files.music` (only WAV files, sorted, an empty list with no `/MUSIC`, a deleted file gone within 2.5 s), the queue played in order bit for bit in the recording, a corrupt and a deleted file reported and skipped, pause inserting silence with no sample lost and the position held, stop, next on the last track, prev on the first and on others, bad and out-of-range rows, services that cannot write |
-| `test_doldoc_host.py` | 202 | the DolDoc parser, layout, line breaker and sprites built on the host with AddressSanitizer and UBSan: 20 000 fuzzed documents with out-of-memory injection, `dd_justify` against a brute force over every set of breaks, justified layout from the rules, `surf_line` and `dd_sprite` on surfaces ringed by guard words (clipping equals drawing on a larger canvas, any size or position is safe) |
+| `test_doldoc_host.py` | 215 | the DolDoc parser, layout, line breaker and sprites built on the host with AddressSanitizer and UBSan: 20 000 fuzzed documents with out-of-memory injection, `dd_justify` against a brute force over every set of breaks, justified layout from the rules, `surf_line` and `dd_sprite` on surfaces ringed by guard words (clipping equals drawing on a larger canvas, any size or position is safe) |
+| `test_app_logic.py` | 67 | logic in apps: the seeded Counter pixel for pixel through Add and Reset (one and two digits), a second app that needs the busy cell refused with a message and nothing opened while a plain document app still opens, close frees the cell; the events a cell reads exactly (`0x40000000 \| n`, n up to 0x3FFFFFFF, an n over it an error marker); a numeric button with no cell; a hostile cell's `doc_set` with pointers into the kernel, into its code, wrapping the address space, null, an empty name, 64-byte strings (all refused, once on the console, the kernel up), a value that looks like markup shown as plain text with no button, service names that run nothing, another document's VAL of the same name untouched; the 17th name refused once; a tight `doc_set` loop with the console answering within 0.3 s and the repaints and composed pixels bounded by the 10 Hz poll; a cell that finished or faulted leaving its window with frozen values, a canvas app and a second document on the same cell unable to write into the older one, and closing the older window not stopping the newer app |
 | `test_apps.py` | 16 | apps in cells: input events exactly, the window pixel for pixel, the console free while an app sleeps, close stops it, the PMP stops a hostile app |
 
 Faults put in on purpose in the player's suite (each makes its check fail and was
@@ -534,6 +575,8 @@ name makes 5 checks fail.
   (48 kHz stream: 47 997 frames played per second; 44.1 kHz: 44 106) and
   `test_player.py` asserts it within 40 000 to 56 000.
 - One sound at a time; a WAV file is read into memory whole (heap 128 MiB).
+- Size: the image's `.text` (268 KiB) and `.rodata` (113 KiB) are 381 KiB as `make` prints them; the core's README quoted 343 KiB, which was measured before the file browser, documents and apps existed. Logic in apps added about 5 KiB.
+- Logic in apps: a cell has no formatting call and no memory access but its own data (numbers become text by hand, as the Counter does); an app with a `MAIN.HQ` needs a free cell, so under QEMU's 4 harts only one such app runs at a time; the cell's `doc_set` values are text, 16 names per document, and there is no way to read a value back or to change a document's layout from the cell.
 - Apps: one per cell hart, so one at a time under QEMU's 4 harts (harts 0-2 are the kernel, a helper and the key hart); no sound from an app (its beeps go to the console speaker), no app windows larger than the 320x240 canvas.
 - Only the boot hart draws on the screen; output of the other harts reaches
   the serial port only (counted as "dropped" by `term`). No scrollback.

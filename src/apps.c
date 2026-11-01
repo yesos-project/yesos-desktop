@@ -12,6 +12,7 @@
 #include "apps.h"
 #include "cell.h"
 #include "desktop.h"
+#include "doldoc.h"
 #include "files.h"
 #include "kprintf.h"
 #include "memory.h"
@@ -25,6 +26,31 @@ typedef struct {
 } AppWin;
 
 static U32 s_win_of_cell[CELL_MAX];         // window id showing each cell's app, 0 if none
+
+// A cell that is the logic of a document (no canvas window). The binding is to one job: gen is
+// cell_app_generation when it was made, and nothing is done for it once the cell runs another job.
+typedef struct {
+    Bool used;
+    U32  win;                               // the document window
+    U32  gen;
+    char name[24];
+} DocBind;
+static DocBind s_doc[CELL_MAX];
+static Bool    s_doc_hook_set;
+
+// The document window bound to this cell's current job, or NULL.
+static Window* doc_of_cell(U32 cell) {
+    if (cell >= CELL_MAX || !s_doc[cell].used) return NULL;
+    if (s_doc[cell].gen != cell_app_generation(cell)) return NULL;     // the cell has moved on to another app
+    Window* w = desktop_window(s_doc[cell].win);
+    return dd_is_doc(w) ? w : NULL;
+}
+
+// doc_set from a cell: store only (no repaint: dd_poll does that, 10 times a second at most).
+static U0 doc_hook(U32 cell, const char* name, const char* value) {
+    Window* w = doc_of_cell(cell);
+    if (w) dd_cell_set(w, cell, s_doc[cell].gen, name, value);
+}
 
 static Window* window_of_cell(U32 cell) {
     if (cell >= CELL_MAX || !s_win_of_cell[cell]) return NULL;
@@ -40,14 +66,19 @@ static U0 frame_hook(U32 cell, const U32* canvas, U32 frame) {
 }
 
 static U0 end_hook(U32 cell, const CellResult* r) {
+    const char* how = r->code == CELL_RESULT_OK ? "finished" : r->code == CELL_RESULT_FAULT ? "fault"
+                    : r->code == CELL_RESULT_TIMEOUT ? "watchdog" : "stopped";
+    Window* doc = doc_of_cell(cell);
+    if (doc) {                                  // a document's logic: the window stays, its values freeze
+        kprintf("[APP] %s (logic of window %u) %s: its values are frozen\n", s_doc[cell].name, (U64)doc->id, how);
+        dd_cell_ended(doc, how);
+    }
     Window* w = window_of_cell(cell);
     s_win_of_cell[cell] = 0;
-    if (!w) return;                             // closed by the user: already gone
+    if (!w) return;                             // closed by the user: already gone, or no canvas window
     AppWin* a = (AppWin*)w->data;
     a->running = FALSE;
     char title[WIN_TITLE_MAX];
-    const char* how = r->code == CELL_RESULT_OK ? "finished" : r->code == CELL_RESULT_FAULT ? "fault"
-                    : r->code == CELL_RESULT_TIMEOUT ? "watchdog" : "stopped";
     ksnprintf(title, sizeof(title), "%s (%s)", a->name, how);
     desktop_set_title(w, title);
 }
@@ -140,10 +171,77 @@ Window* apps_run(const char* path, char* why, U32 why_max) {
     return w;
 }
 
+I32 apps_cell_start(const char* path, const char* name, char* why, U32 why_max) {
+    size_t size = 0;
+    U8* data = files_read(path, &size);
+    if (!data) {
+        StrNCpy(why, "MAIN.HQ cannot be read", why_max);
+        return -1;
+    }
+    if (size > APPS_MAIN_MAX) {
+        Free(data);
+        ksnprintf(why, why_max, "MAIN.HQ is too large (%u bytes, the limit is %u)", (U64)size, (U64)APPS_MAIN_MAX);
+        return -1;
+    }
+    char* src = (char*)Malloc(size + 1);
+    if (!src) {
+        Free(data);
+        StrNCpy(why, "out of memory", why_max);
+        return -1;
+    }
+    MemCpy(src, data, size);
+    src[size] = '\0';
+    Free(data);
+    CellResult r;
+    I32 cell = cell_app_start(src, name, APPS_TIMEOUT_MS, &r);
+    Free(src);
+    if (cell < 0) ksnprintf(why, why_max, "this app needs a cell and cannot get one: %s", r.reason[0] ? r.reason : "no cell available");
+    return cell;
+}
+
+U0 apps_bind_doc(I32 cell, Window* doc, const char* name) {
+    if (cell < 0 || (U32)cell >= CELL_MAX) return;
+    if (!s_doc_hook_set) {
+        cell_set_doc_hook(doc_hook);
+        s_doc_hook_set = TRUE;
+    }
+    DocBind* b = &s_doc[cell];
+    b->used = TRUE;
+    b->win = doc->id;
+    b->gen = cell_app_generation((U32)cell);
+    StrNCpy(b->name, name, sizeof(b->name) - 1);
+    b->name[sizeof(b->name) - 1] = '\0';
+    dd_cell_attach(doc, (U32)cell, b->gen);
+}
+
+U0 apps_cell_abandon(I32 cell) {
+    if (cell >= 0) cell_app_stop((U32)cell);
+}
+
+Bool apps_doc_action(I32 cell, U32 gen, U32 n) {
+    if (cell >= 0 && (U32)cell < CELL_MAX && gen == cell_app_generation((U32)cell) && cell_app_running((U32)cell)
+        && cell_app_input((U32)cell, CELL_IN_ACTION | n))
+        return TRUE;
+    kprintf("[APP] button %u: no app is running for this document (or its queue is full)\n", (U64)n);
+    return FALSE;
+}
+
+U0 apps_doc_closed(U32 win, U32 cell, U32 gen) {
+    if (cell >= CELL_MAX) return;
+    if (gen == cell_app_generation(cell)) cell_app_stop(cell);   // only its own job, never a later app's
+    if (s_doc[cell].used && s_doc[cell].win == win) s_doc[cell].used = FALSE;
+}
+
 static Bool apps_run_cmd(const char* cmd) {
     if (StrCmp(cmd, "app") == 0 || StrCmp(cmd, "app list") == 0) {
         U32 n = 0;
         for (U32 k = 0; k < CELL_MAX; k++) {
+            Window* d = cell_app_running(k) ? doc_of_cell(k) : NULL;
+            if (d) {
+                kprintf("  cell %u: %s, the logic of window %u\n", (U32)(CELL_FIRST_HART + k), s_doc[k].name, d->id);
+                n++;
+                continue;
+            }
             Window* w = window_of_cell(k);
             if (!w) continue;
             AppWin* a = (AppWin*)w->data;
