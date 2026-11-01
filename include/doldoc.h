@@ -7,8 +7,8 @@
 #include "svc.h"
 
 // DolDoc documents: text with $$TAG,args$$ markup, parsed to a list of
-// entries (src/dd_parse.c), laid out by src/dd_layout.c; paint comes later. The source is untrusted: every size is bounded and a bad tag
-// becomes a visible DD_ERROR entry, never silence and never a crash.
+// entries (src/dd_parse.c), laid out by src/dd_layout.c and painted by src/dd_paint.c. The source is
+// untrusted: every size is bounded and a bad tag becomes a visible DD_ERROR entry, never silence and never a crash.
 //
 // Tags: RED GREEN BLUE YELLOW CYAN MAGENTA WHITE GOLD EMERALD (text colour),
 // JU,0 / JU,1 (justify), BT,"label","action" or BT,"label",n (n: 0..0x3FFFFFFF, an
@@ -20,6 +20,7 @@
 
 #define DD_MAX_SOURCE   (256 * 1024)   // bytes of source accepted
 #define DD_MAX_ENTRIES  4096           // entries kept; the last one is DD_ERROR if cut
+#define DD_MAX_LIVE     64             // VAL, BAR and LIST per document (each costs every poll); the rest are DD_ERROR
 #define DD_TAG_MAX      256            // characters between the $$ pair
 #define DD_TEXT_MAX     256            // characters in one text entry
 #define DD_TITLE_MAX    32             // APP title, with its NUL
@@ -45,7 +46,7 @@ typedef struct {
     I32    x, y, w, h;                 // layout; SP: the size asked for (24 x 24 default)
     U32    seg0, segn;                 // layout: a TEXT in a justified paragraph is segn
                                        // pieces d->segs[seg0..], painted where they say
-    U32    live;                       // VAL, BAR, LIST: 1 + index in d->live once bound (dd_bind), else 0
+    U32    live;                       // VAL, BAR, LIST: 1 + index in d->live once bound (src/dd_window.c), else 0
 } DdEntry;
 
 // What a bound VAL, BAR or LIST shows (src/dd_window.c fills it, dd_paint draws it).
@@ -85,7 +86,7 @@ typedef struct {
     I32      height;                   // dd_layout: content height in pixels
     DdSeg*   segs;                     // dd_layout: the pieces of justified text, or NULL
     U32      nsegs, capsegs;           // used, allocated
-    DdLive*  live;                     // dd_bind: one per VAL, BAR and LIST, or NULL
+    DdLive*  live;                     // src/dd_window.c: one per VAL, BAR and LIST, or NULL
     U32      nlive;
 } Dd;
 
@@ -155,7 +156,7 @@ Bool dd_split_action(const char* action, char* name, U32 nmax, char* arg, U32 am
 // caller clears s first and runs dd_layout). Kinds: text in its colour; a
 // button with a bevel; a link underlined; a checkbox as "[X] " or "[ ] " and
 // a tree as "[-] " or "[+] " before the text; a sprite as an outline of its
-// size until sprites are drawn; an error in dark red. A bound (dd_bind) VAL
+// size until sprites are drawn; an error in dark red. A bound VAL
 // is its value on paper in its box, a BAR a dark outline with the level
 // filled in the text colour, a LIST its rows from d->live[].top, the
 // selected one white on blue; an unbound service is a dark red
@@ -175,9 +176,9 @@ U0 dd_paint_at(Dd* d, U32 i, Surface* s, I32 dx, I32 dy);
 // on a checkbox flips it, on a tree folds it, on a button or link runs its
 // action: `open:NAME` loads NAME from the document's folder in the same
 // window (a plain name only: no '/', no "..", not empty; refused with a
-// message in the status line and on the console), any other action prints a
-// console line and does nothing yet. NULL (and why) if the file cannot be
-// read, is over DD_MAX_SOURCE, or there is no memory or window.
+// message in the status line and on the console), any other action is a
+// service action, or a console line if there is no such service. NULL (and why)
+// if the file cannot be read, is over DD_MAX_SOURCE, or there is no memory or window.
 Window* dd_open(const char* path, char* why, U32 why_max);
 // src need not outlive the call. base_dir (NULL: none, so open: is refused)
 // is the folder `open:` names are looked up in.
@@ -189,7 +190,9 @@ U0      dd_shell_register(U0);              // doc open <file.DD>, doc status, d
 // item when it is opened. Called from product_poll: at most every 100 ms it
 // reads the values of the bound windows that are not minimised and repaints
 // (only the element, only the part on screen) what changed. A service that
-// does not exist yet is looked up again at every poll.
+// does not exist yet is looked up again at every poll. A LIST longer than the
+// window is read only for the rows that fit, so at most DD_MAX_LIVE elements of
+// that size bound a pass; a change in rows off screen is seen when they come in.
 U0 dd_poll(U0);
 
 // Logic in a cell (src/apps.c starts the cell, see apps.h). A document can have one cell: BT,"label",n

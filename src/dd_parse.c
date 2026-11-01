@@ -41,6 +41,7 @@ typedef struct {
     U32        fg;                 // current text colour
     char       tb[DD_TEXT_MAX + 1];// text being collected
     U32        tl;
+    U32        nlive;              // VAL, BAR and LIST entries so far
 } Parser;
 
 typedef struct { const char* p; const char* e; } Cur;   // cursor inside one tag
@@ -113,6 +114,13 @@ static U0 flush_text(Parser* p) {
 static U0 error_msg(Parser* p, const char* msg) {
     DdEntry* e = add(p, DD_ERROR, DD_C_RED, 0);
     if (e) set_text(e, msg);
+}
+
+// Room for one more VAL, BAR or LIST; past DD_MAX_LIVE the element is a visible error instead.
+static Bool live_slot(Parser* p) {
+    if (p->nlive >= DD_MAX_LIVE) { error_msg(p, "[too many live elements]"); return FALSE; }
+    p->nlive++;
+    return TRUE;
 }
 
 // "[bad tag: " + the start of the tag + "]"
@@ -289,6 +297,7 @@ static Bool do_tag(Parser* p, const char* t, size_t len) {
         n1 = DD_VAL_DEFAULT;
         if (!str_arg(&c, s1, DD_TEXT_MAX)) return FALSE;
         if (!at_end(&c) && (!comma(&c) || !num_arg(&c, &n1, DD_TEXT_MAX) || n1 < 1 || !at_end(&c))) return FALSE;
+        if (!live_slot(p)) return TRUE;
         e = add(p, DD_VALUE, p->fg, 0);
         if (e) { set_text(e, s1); e->num = n1; }
         return TRUE;
@@ -297,6 +306,7 @@ static Bool do_tag(Parser* p, const char* t, size_t len) {
         Bool bar = name[0] == 'B';
         if (!str_arg(&c, s1, DD_TEXT_MAX) || !comma(&c) || !num_arg(&c, &n1, bar ? DD_SP_MAX : DD_ROWS_MAX)
             || n1 < 1 || !at_end(&c)) return FALSE;
+        if (!live_slot(p)) return TRUE;
         e = add(p, bar ? DD_BAR : DD_LIST, p->fg, 0);
         if (e) { set_text(e, s1); e->num = n1; }
         return TRUE;
@@ -337,7 +347,7 @@ Dd* dd_parse(const char* src, size_t len) {
 
     Parser* p = (Parser*)Malloc(sizeof(Parser));
     if (!p) { Free(d); return NULL; }
-    p->d = d; p->s = src; p->n = src ? len : 0; p->i = 0;
+    p->d = d; p->s = src; p->n = src ? len : 0; p->i = 0; p->nlive = 0;
     p->cap = 0; p->oom = FALSE; p->full = FALSE;
     p->fg = DD_C_DEFAULT; p->tl = 0;
 

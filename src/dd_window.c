@@ -122,12 +122,20 @@ static Dd* load_file(const char* path, char* why, U32 why_max) {
 
 static U32 hash_mix(U32 h, U32 v) { return (h ^ v) * 16777619u; }
 
-// The rows a LIST shows, as one number.
-static U32 list_sig(const DdLive* L, I32 rows) {
+// The rows of a LIST that can be on screen, as one number: all of them if they fit in the window,
+// else the rows from the top of the view for one view's height. A poll costs that, not e->num.
+static U32 list_sig(const Window* w, const DdWin* dw, const DdEntry* e, const DdLive* L) {
     char row[DD_TEXT_MAX + 1];
     U32 h = 2166136261u;
+    I32 first = 0, rows = e->num, fit = view_h(w) / DD_LIST_ROW_H + 2;         // partial rows at both edges
+    if (rows > fit) {
+        if (dw->scroll > e->y) first = (dw->scroll - e->y) / DD_LIST_ROW_H;
+        if (first > rows) first = rows;
+        rows -= first;
+        if (rows > fit) rows = fit;
+    }
     for (I32 r = 0; r < rows; r++) {
-        U32 n = dd_list_row(L, (U32)(L->top + r), row);
+        U32 n = dd_list_row(L, (U32)(L->top + first + r), row);
         h = hash_mix(h, n ? 1u : 0u);
         if (!n) break;
         for (const char* c = row; *c; c++) h = hash_mix(h, (U32)(U8)*c);
@@ -144,7 +152,7 @@ static const CellVal* cell_val(const DdWin* dw, const char* name) {
 
 // Reads the value again: the document's cell's first (VAL and BAR), then the service.
 // TRUE if what the element shows has changed.
-static Bool refresh(const DdWin* dw, const DdEntry* e, DdLive* L) {
+static Bool refresh(const Window* w, const DdWin* dw, const DdEntry* e, DdLive* L) {
     Bool changed = FALSE;
     char buf[DD_TEXT_MAX + 1];
     const CellVal* cv = e->kind == DD_LIST ? NULL : cell_val(dw, e->text);
@@ -159,12 +167,13 @@ static Bool refresh(const DdWin* dw, const DdEntry* e, DdLive* L) {
             changed = TRUE;
         }
         if (e->kind == DD_LIST) {
+            dd_list_row(L, 0, buf);                        // a service may renew its listing at row 0 (files.music)
             if (L->sel >= 0 && !dd_list_row(L, (U32)L->sel, buf)) { L->sel = -1; changed = TRUE; }
             while (L->top > 0 && !dd_list_row(L, (U32)(L->top + e->num - 1), buf)) {   // a shorter list: no empty rows at the end
                 L->top--;
                 changed = TRUE;
             }
-            U32 sig = list_sig(L, e->num);
+            U32 sig = list_sig(w, dw, e, L);
             if (sig != L->sig) { L->sig = sig; changed = TRUE; }
             return changed;
         }
@@ -184,7 +193,7 @@ static Bool refresh(const DdWin* dw, const DdEntry* e, DdLive* L) {
 }
 
 // Gives every VAL, BAR and LIST of d its DdLive (out of memory: none, and they paint nothing).
-static U0 bind(const DdWin* dw, Dd* d) {
+static U0 bind(const Window* w, const DdWin* dw, Dd* d) {
     U32 n = 0;
     for (U32 i = 0; i < d->count; i++)
         if (d->e[i].kind == DD_VALUE || d->e[i].kind == DD_BAR || d->e[i].kind == DD_LIST) n++;
@@ -201,16 +210,17 @@ static U0 bind(const DdWin* dw, Dd* d) {
         L->level = -1;
         L->sig = 0;
         e->live = ++d->nlive;
-        refresh(dw, e, L);
+        refresh(w, dw, e, L);
     }
 }
 
 // The window takes d in place of the one it has (freed), live elements bound.
-static U0 adopt(DdWin* dw, Dd* d) {
+static U0 adopt(const Window* w, DdWin* dw, Dd* d) {
     if (dw->d && dw->d->nlive) s_bound--;
     dd_free(dw->d);
     dw->d = d;
-    bind(dw, d);
+    dw->scroll = 0;
+    bind(w, dw, d);
     if (d->nlive) s_bound++;
 }
 
@@ -243,7 +253,7 @@ static U0 list_select(Window* w, DdLive* L, I32 sel) {
     L->sel = sel;
     if (sel < L->top) L->top = sel;
     if (sel >= L->top + rows) L->top = sel - rows + 1;
-    L->sig = list_sig(L, rows);
+    L->sig = list_sig(w, dw, &dw->d->e[L->entry], L);
     repaint_live(w, L);
 }
 
@@ -305,8 +315,7 @@ static U0 open_name(Window* w, const char* name) {
         draw(w);
         return;
     }
-    adopt(dw, d);
-    dw->scroll = 0;
+    adopt(w, dw, d);
     dw->msg[0] = '\0';
     copy(dw->label, sizeof(dw->label), path);
     relayout(w);
@@ -484,7 +493,7 @@ U0 dd_poll_now(U0) {
         DdWin* dw = (DdWin*)w->data;
         for (U32 i = 0; dw && i < dw->d->nlive; i++) {
             DdLive* L = &dw->d->live[i];
-            if (refresh(dw, &dw->d->e[L->entry], L)) repaint_live(w, L);
+            if (refresh(w, dw, &dw->d->e[L->entry], L)) repaint_live(w, L);
         }
     }
 }
@@ -524,7 +533,7 @@ static Window* make_window(Dd* d, const char* dir, const char* label, const char
     }
     MemSet(dw, 0, sizeof(*dw));
     dw->cell = -1;
-    adopt(dw, d);
+    adopt(w, dw, d);
     if (dir) copy(dw->dir, sizeof(dw->dir), dir);
     copy(dw->label, sizeof(dw->label), label);
     w->data = dw;
