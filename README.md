@@ -64,10 +64,16 @@ make test                # tools/test_*.py: desktop, audio, display, input, wind
 
 The default apps (About and the Player) are written to `/APPS` only when
 the volume has no `/APPS` at all, so a disk that already has one does not
-receive the Player. To add it there, make the folder (`mkdir /APPS/PLAYER`)
-and put in it the `APP.DD` of a disk that has it (the browser copies files,
-not folders, so copy the file, F5), or inject the text of the `PLAYER` entry of
-`src/launcher_apps.c`. There is deliberately no upgrade path.
+receive the Player. To add it there, with the system off, put the document in
+the image with the injector (run by `test_player.py` on a disk that has an
+`/APPS`, which then lists the Player and opens it):
+
+```bash
+python3 tools/test_player.py --print-document > PLAYER.DD      # the text of the PLAYER entry of src/launcher_apps.c
+python3 core/tools/redsea_injector.py yesos_disk.img inject PLAYER.DD APPS/PLAYER/APP.DD
+```
+
+There is deliberately no upgrade path in the system.
 
 Add an application in three lines (no rebuild; it is in the Start menu the next time it opens):
 
@@ -147,7 +153,10 @@ is measured today: see the
   | YesOS Desktop, composing the whole screen once, for comparison | 476 339 | the same |
   | `yesos-lab` `wm_render`, one call | 9 911 847 to 9 912 678 (7 samples) | 1280x720, 0 windows (its default desktop: gradient, grid, icons, two HUD widgets, top bar) |
 
-  The screens are not the same, so these are not a ratio of like with like.
+  The 780 is the `dd_poll_now` pass only: it does not include the per-loop
+  input and timer work, nor the `files.music` rescan (a directory read, at
+  most every 2 s, which the 16 passes of the bench do not hit). The screens
+  are not the same, so these are not a ratio of like with like.
   What differs by design: the lab's main loop calls `wm_render` on every pass
   (it redraws the whole desktop whether or not anything changed: about 10.8
   instructions per pixel of 921 600), the desktop spends 780 instructions
@@ -402,7 +411,7 @@ the newer suites, faults were put in on purpose to see them caught (below).
 | `test_resize.py` | 13 | the console shrunk and grown (by its grip) with its text kept, a plain window grown and clamped, the browser re-laid out, an app's window fixed; pixel for pixel |
 | `test_taskbar.py` | 14 | the task bar's buttons; minimise from the title bar and from the bar, restore, focus to the window below, presses where a minimised window was; pixel for pixel |
 | `test_launcher.py` | 78 | four boots: a `/APPS` of good apps (a hostile title, a title over 31 characters, an unknown and a missing sprite) and four things that are not apps (each skipped with exactly one console line); the Start menu pixel for pixel against the model, Start again and Escape closing it, a folder written while running listed the next time it opens, choosing Console, Files and an app (and `open:` staying in the app's folder), names with `/`, `..` or `$$` refused, every window in use, seven windows plus the menu; the default About and Player apps on a disk with no `/APPS` rebooted with the user's edit kept; 35 apps cut to 32, a menu taller than the screen cut and scrolled with the wheel; a disk with no RedSea volume |
-| `test_player.py` | 51 | the player, end to end by clicks and keys through QMP: its document in `src/launcher_apps.c` equal to the one built from the grammar, no other file in `src/` or `include/` naming it; Start then Player; the window pixel for pixel (stopped, a row selected, paused with the bar at the held position, after a close and reopen, restored from minimised, at the end of a run); Play on the selected row, Pause toggling, Enter, Next, Prev, Stop; the progress growing; the window closed while a track plays (the sound goes on, no fault, the reopened window shows the same track); minimised (playback continues, `dd_repaints` stops); a track deleted after the queue was made (a console message, the next one plays); the last track ending (stopped, no title); 4 drags of the window during playback with 0 underruns (QEMU's HD Audio model, not real hardware) |
+| `test_player.py` | 60 | the player, end to end by clicks and keys through QMP: its document in `src/launcher_apps.c` equal to the one built from the grammar, no other file in `src/` or `include/` naming it; Start then Player; the window pixel for pixel (stopped, a row selected, paused with the bar at the held position, after a close and reopen, restored from minimised, at the end of a run); Play on the selected row, Pause toggling, Enter, Next, Prev, Stop; the progress growing; the window closed while a track plays (the sound goes on, no fault, the reopened window shows the same track); minimised (playback continues, `dd_repaints` stops); a track deleted after the queue was made (a console message, the next one plays); the last track ending (stopped, no title); `desktop bench` with the player open and nothing changing (idle poll: 0 repaints, 0 pixels); the codec playing 48 kHz at 40 000 to 56 000 frames per wall second; the injector procedure for a disk that already has `/APPS`; a player that does not open is a FAIL line; 4 drags of the window during playback with 0 underruns (QEMU's HD Audio model, not real hardware) |
 | `test_doldoc.py` | 74 | DolDoc windows pixel for pixel against a model of the layout and painting: `doc open` and Enter in the browser, checkbox and tree clicks, `open:` loading and its refusals (`..`, `/`, empty, sub-folders), scrolling with keys and the wheel (three lines a notch, clamped at both ends, a short document stays), clicks after scrolling and after dragging the grip, a binary file, memory given back on close; the five sprites at several sizes and cut by the window edge, the sprite marks, justified paragraphs and their reflow |
 | `test_services.py` | 57 | live elements pixel for pixel: markers for unknown services, repaint within 200 ms of exactly the element's rectangle, a value cut to its box, nothing repainted or composed for 3 s, BAR clamped (0, 500, 1000, over, negative, text), LIST by click and arrows with its ends, the selected row as an argument, Enter, an unknown action, a minimised window not polled and right when restored, `doc set` limits |
 | `test_player_audio.py` | 44 | the audio and files services: `files.music` (only WAV files, sorted, an empty list with no `/MUSIC`, a deleted file gone within 2.5 s), the queue played in order bit for bit in the recording, a corrupt and a deleted file reported and skipped, pause inserting silence with no sample lost and the position held, stop, next on the last track, prev on the first and on others, bad and out-of-range rows, services that cannot write |
@@ -417,7 +426,7 @@ the selection kept, Next and Prev after it); a minimised document still polled
 (`dd_repaints` keeps growing); closing a document window stopping the audio
 (the sound-goes-on and reopen checks); `desktop bench` reporting one repaint (the
 idle-poll check of `test_window.py`); a busy loop of 600 000 iterations in
-`compose` (the underrun check: 13, QEMU's model). The same loop with 6 000 000
+`compose` (the underrun check: 13, QEMU's model); an idle poll that repaints every element (the bench check: 64 repaints, 1 495 040 pixels); frames played counted twice in `hda_pump` (the rate check: 95 987 a second); a title of the app changed (a FAIL line, no traceback). The same loop with 6 000 000
 iterations made the system too slow to finish the run at all.
 
 <details>
@@ -519,6 +528,11 @@ name makes 5 checks fail.
   123 pixels, 14 characters of title each).
 - The browser lists at most 64 entries per directory, and does not copy or
   rename folders; the viewer does not wrap lines.
+- Timings in the tests include the console harness, which types 0.1 s per
+  character, so a `svc get` takes about 2.5 s: a 6 s track really is over after
+  a few of them. The codec's rate was checked against the wall clock under QEMU
+  (48 kHz stream: 47 997 frames played per second; 44.1 kHz: 44 106) and
+  `test_player.py` asserts it within 40 000 to 56 000.
 - One sound at a time; a WAV file is read into memory whole (heap 128 MiB).
 - Apps: one per cell hart, so one at a time under QEMU's 4 harts (harts 0-2 are the kernel, a helper and the key hart); no sound from an app (its beeps go to the console speaker), no app windows larger than the 320x240 canvas.
 - Only the boot hart draws on the screen; output of the other harts reaches

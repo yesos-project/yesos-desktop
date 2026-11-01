@@ -150,6 +150,21 @@ def audio_counts(vm):
     return tuple(int(v) for v in r.groups()) if r else (-1, -1, -1)
 
 
+def audio_rate(vm, seconds):
+    """Frames the codec played per second of wall time over `seconds`, from the `audio` command.
+    (The harness types 0.1 s a character, so the instant a command runs is its start plus 0.1 s a character.)"""
+    t0 = time.time()
+    a = audio_counts(vm)
+    time.sleep(seconds)
+    t1 = time.time()
+    b = audio_counts(vm)
+    return (b[1] - a[1]) / ((t1 + 0.1 * len("audio\r")) - (t0 + 0.1 * len("audio\r")))
+
+
+class PlayerGone(Exception):
+    """The player window did not open: the check says so and the run ends."""
+
+
 def repaints(vm):
     m = vm.send("doc status", 1.0)
     r = re.search(r"(\d+) element repaints", vm.since(m))
@@ -179,7 +194,45 @@ def source_checks():
           "in launcher_apps.c the player is named only inside its own table entry")
 
 
+def idle_bench(vm):
+    """`desktop bench` with the player open and nothing changing: (repaints, pixels composed) of its idle-poll line."""
+    m = vm.send("desktop bench", 8)
+    r = re.search(r"idle poll of the open documents: (\d+) instructions per pass .*?, (\d+) element repaints and (\d+) pixels composed in 16 passes",
+                  vm.since(m))
+    return (int(r.group(1)), int(r.group(2)), int(r.group(3))) if r else None
+
+
+def existing_disk_procedure(tmpdir):
+    """README: adding the Player to a disk that already has /APPS, with the injector, from the document text."""
+    import subprocess
+    disk = os.path.join(tmpdir, "old.img")
+    shutil.copyfile(harness.SRC_DISK, disk)
+    check(redsea_injector.inject_bytes(disk, b'$$APP,"My About",2$$\nold\n', "APPS/ABOUT/APP.DD"), "a disk that already has /APPS (an About only)")
+    doc = os.path.join(tmpdir, "PLAYER.DD")
+    out = subprocess.run([sys.executable, os.path.join(HERE, "test_player.py"), "--print-document"], capture_output=True, text=True)
+    open(doc, "w").write(out.stdout)
+    check(out.stdout == c_document(os.path.join(ROOT, "src", "launcher_apps.c")) and out.stdout.startswith('$$APP,"Player",9$$'),
+          "test_player.py --print-document prints the text of the PLAYER entry")
+    inj = os.path.join(ROOT, "core", "tools", "redsea_injector.py")
+    r = subprocess.run([sys.executable, inj, disk, "inject", doc, "APPS/PLAYER/APP.DD"], capture_output=True, text=True)
+    check(r.returncode == 0, "redsea_injector.py inject PLAYER.DD APPS/PLAYER/APP.DD")
+    vm = ti.InputYesOS(disk, 40000 + (os.getpid() + 7) % 20000, os.path.join(tmpdir, "qmp_old.sock"))
+    try:
+        check(vm.wait_for("YesOS [", 90), "the old disk boots")
+        out = vm.output()
+        check("[LAUNCHER] wrote" not in out, "the old disk gets no default app written (so no Player of its own)")
+        got = vm.since(vm.send("apps", 2.5))
+        check('  PLAYER  "Player"' in got and '  ABOUT  "My About"' in got and "2 app(s)" in got, "after the injection the Player is listed")
+        got = vm.since(vm.send("apps run PLAYER", 2.5))
+        check("[LAUNCHER] PLAYER in window" in got, "and it opens")
+    finally:
+        vm.stop()
+
+
 def main():
+    if "--print-document" in sys.argv:
+        sys.stdout.write(c_document(os.path.join(ROOT, "src", "launcher_apps.c")))
+        return
     source_checks()
     tmpdir = tempfile.mkdtemp(prefix="yesos_player_")
     disk = os.path.join(tmpdir, "disk.img")
@@ -193,6 +246,22 @@ def main():
 
     vm = PlayerVM(disk, 40000 + os.getpid() % 20000, qmp, wav)
     try:
+        run(vm, shot, d_files=None)
+    except PlayerGone:
+        pass
+    finally:
+        vm.stop()
+    existing_disk_procedure(tmpdir)
+    shutil.rmtree(tmpdir, ignore_errors=True)
+    print()
+    if failures:
+        print(f"{len(failures)} check(s) FAILED")
+        sys.exit(1)
+    print("All checks passed")
+
+
+def run(vm, shot, d_files=None):
+    if True:
         check(vm.wait_for("YesOS [", 90), "system boots with display, keyboard, tablet and audio")
         check(vm.output().count("[LAUNCHER] wrote 2 default file(s) to /APPS") == 1, "no /APPS: About and Player are written")
         s = tw.Session(vm)
@@ -241,15 +310,20 @@ def main():
             s.clear_terminal()
             click(tw.TASK_GAP + tw.START_BTN_W // 2, H - tw.TASKBAR_H + tw.TASKBAR_H // 2)
             w = tl.windows(vm)
+            if len(w) < 2:
+                check(False, f"Start opens the menu ({w})")
+                raise PlayerGone()
             mid = max(w)
             mw, md = tl.menu(APPS, mid)
             tl_click = md
             e = tl.entry_for(tl_click, "app:PLAYER")
             click(mw.x + tw.B + e.x + 4, mw.y + tw.B + tw.T + e.y + 4, 1.2)
             w = tl.windows(vm)
-            pid = max(w)
-            ok = w[pid][0] == "Player" and sorted(w)[0] == 0
+            pid = max(w) if w else -1
+            ok = pid > 0 and w[pid][0] == "Player"
             check(ok, f"Start -> Player opens the player ({[(i, v[0]) for i, v in w.items()]})")
+            if not ok:
+                raise PlayerGone()
             win = tw.Win(pid, w[pid][1], w[pid][2], COLS, ROWS, "Player")
             return pid
 
@@ -267,6 +341,9 @@ def main():
         time.sleep(1.0)
         screen("Player stopped: four files listed, no title, 'stopped', an empty bar, five buttons")
         check(get(vm, "audio.state") == "stopped", "audio.state is stopped")
+        idle = idle_bench(vm)
+        check(idle is not None and idle[1] == 0 and idle[2] == 0,
+              f"desktop bench with the player open and nothing changing: idle poll {idle}: 0 repaints, 0 pixels composed")
 
         click(*row_xy(1))
         st.sel = 1
@@ -288,6 +365,8 @@ def main():
         time.sleep(2.0)
         b = pos()
         check(b > a >= 0, f"the progress grows while playing ({a} -> {b})")
+        rate = audio_rate(vm, 4.0)
+        check(40000 <= rate <= 56000, f"the codec plays 48 kHz in real time: {rate:.0f} frames per wall second (a 2x defect would show 96000 or 24000)")
 
         # ---- 2: Enter, Next, Prev -----------------------------------------------------------
         click(*row_xy(0))
@@ -406,14 +485,6 @@ def main():
         vm.send("svc act audio.stop", 0.6)
         out = vm.output()
         check("FATAL" not in out and "RISC-V EXCEPTION" not in out, "no kernel faults")
-    finally:
-        vm.stop()
-        shutil.rmtree(tmpdir, ignore_errors=True)
-    print()
-    if failures:
-        print(f"{len(failures)} check(s) FAILED")
-        sys.exit(1)
-    print("All checks passed")
 
 
 if __name__ == "__main__":
