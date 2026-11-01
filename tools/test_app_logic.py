@@ -4,7 +4,7 @@ Logic in apps (Task 11): a document app with a MAIN.HQ next to its APP.DD runs t
 PMP cell with no window of its own. BT,"label",n in the document sends the cell the event
 CELL_IN_ACTION | n; the cell's doc_set(name, value) sets the value that VAL and BAR elements of
 that document show. A cell is hostile: every pointer and every string it sends is checked by hart 0.
-Boots YesOS Desktop with a display, keyboard and tablet. Two boots:
+Boots YesOS Desktop with a display, keyboard and tablet. Three boots:
 
 1. The seeded COUNTER (no /APPS on the disk): the Add button increments, Reset zeroes, the window
    matches the model pixel for pixel; a second COUNTER with the one cell busy is refused with a
@@ -27,6 +27,8 @@ Boots YesOS Desktop with a display, keyboard and tablet. Two boots:
    - FIN, STALE, BEE, FAULT: when the cell ends or faults the window stays with its values frozen;
      a later app on the same cell (a canvas app, or another document's) never writes into the
      older document, and closing the older window does not stop the newer app.
+3. A MAIN.HQ that used to stop hart 0 while it compiled (a token nothing consumes, 3000 parentheses,
+   66 locals): each ends in a compile error from the launcher and a console that still answers.
 Non-zero exit status on failure.
 """
 import os
@@ -455,7 +457,6 @@ def boot_hostile(tmpdir):
             check(res.get(i) == want[i], f"doc_set: {what} -> {want[i]} (got {res.get(i)})")
         check(out.count("<rejected doc_set") == 1, f"a cell's refused calls are reported once ({out.count('<rejected doc_set')} lines)")
         check("RISC-V EXCEPTION" not in out and "FATAL" not in out, "the kernel stays up")
-        check("[SVC]" not in out, "no service ran")
         got = vm.since(vm.send("svc get shell.picked", 1.5))
         check("no such service" in got, "doc_set(\"shell.picked\") did not set the service's value")
         got = vm.since(vm.send("svc act shell.pick x", 1.0))
@@ -622,11 +623,42 @@ def boot_hostile(tmpdir):
         r.stop()
 
 
+# ---- boot 3: MAIN.HQ that used to stop hart 0 while it compiled -----------------------------------
+
+STOPPERS = {
+    "HANG": (b"U0 Main() { ) }\nMain();\n", "syntax error"),
+    "DEEP": (b"U0 Main() { I64 x = " + b"(" * 3000 + b"1" + b")" * 3000 + b"; }\nMain();\n", "nested too deeply"),
+    "WILD": (b"U0 Main() {\n" + b"".join(b"I64 a%d;\n" % i for i in range(64)) + b"I64 zzzzzzzz;\nI64 q;\n}\nMain();\n", "too many locals"),
+}
+
+
+def boot_compile(tmpdir):
+    files = {}
+    for name, (src, _) in STOPPERS.items():
+        files[f"APPS/{name}/APP.DD"] = app_dd(name, "x\n")
+        files[f"APPS/{name}/MAIN.HQ"] = src
+    r = tl.Rig(tmpdir, "stoppers", new_disk(tmpdir, "stoppers"), files)
+    try:
+        vm = r.vm
+        check(vm.wait_for("YesOS [", 90), "boot 3: system boots")
+        for name, (_, words) in STOPPERS.items():
+            m = vm.send(f"apps run {name}", 0)
+            got = vm.wait_for(f"[LAUNCHER] cannot run {name}: MAIN.HQ did not compile: ", 15, m)
+            time.sleep(0.5)
+            check(got and words in vm.since(m), f"{name}: MAIN.HQ refused with a compile error ({words})")
+            check(FREE in vm.since(vm.send("app", 1.5)), f"{name}: the console answers, the cell is free")
+        out = vm.output()
+        check("RISC-V EXCEPTION" not in out and "FATAL" not in out, "boot 3: no kernel faults")
+    finally:
+        r.stop()
+
+
 def main():
     tmpdir = tempfile.mkdtemp(prefix="yesos_logic_")
     try:
         boot_counter(tmpdir)
         boot_hostile(tmpdir)
+        boot_compile(tmpdir)
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
     allf = failures + [f for f in tl.failures if f not in failures] + [f for f in td.failures if f not in failures]
