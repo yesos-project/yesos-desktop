@@ -18,6 +18,9 @@ Boots YesOS Desktop with a display, keyboard and tablet. Two boots:
      empty, unterminated or over 63 bytes are refused (-1) and reported once, the kernel stays up,
      a value that looks like markup is shown as plain text with no button, a name of a service or
      an action does nothing, and another document's VAL of the same name is not touched;
+   - MULTI: a BAR driven by doc_set ("500", a non-number, a negative), open: to another page with
+     the cell running (values kept, numeric button still reaches the cell); BADHQ: MAIN.HQ that does
+     not compile; the Start menu comes back with the reason when the cell is busy;
    - OVER: the 17th name is refused with one console line, the old names still update;
    - FLOOD: a cell calling doc_set in a tight loop leaves the console answering and the repaints
      and composed pixels bounded by the 10 Hz poll;
@@ -150,6 +153,11 @@ EVIL_MAIN = f"""U0 Main() {{
     kprintf("R13 %d\\n", doc_set("shell.pick", "5"));
     kprintf("R14 %d\\n", doc_set("audio.stop", "1"));
     kprintf("R15 %d\\n", doc_set("count", "{MARKUP}"));
+    I64 hi = p - 0x1000 + 0x70000;
+    I64 q = hi - 8;
+    q[0] = 0x4141414141414141;
+    kprintf("R16 %d\\n", doc_set(q, "v"));
+    kprintf("R17 %d\\n", doc_set("n", q));
     kprintf("DONE\\n");
     while (1) {{ SleepMS(100); }}
 }}
@@ -197,6 +205,25 @@ FAULT_MAIN = b"""U0 Main() {
 Main();
 """
 
+MULTI_MAIN = b"""U0 Main() {
+    doc_set("count", "zero");
+    doc_set("lvl", "0");
+    while (1) {
+        I64 e = input();
+        if (e == 0x40000001) { doc_set("count", "one"); doc_set("lvl", "500"); }
+        if (e == 0x40000002) { doc_set("lvl", "abc"); }
+        if (e == 0x40000003) { doc_set("lvl", "-5"); }
+        if (e == 0x40000004) { doc_set("count", "four"); }
+        SleepMS(5);
+    }
+}
+Main();
+"""
+
+BADHQ_MAIN = b"""U0 Main() { nosuchfn(1); }
+Main();
+"""
+
 OVER_NAMES = [f"k{i}" for i in range(17)]
 OVER_MAIN = ("U0 Main() {\n" + "".join(f'    doc_set("{n}", "v{i}");\n' for i, n in enumerate(OVER_NAMES)) +
              '    doc_set("k0", "changed");\n    doc_set("k17", "x");\n    while (1) { SleepMS(100); }\n}\nMain();\n').encode()
@@ -223,8 +250,18 @@ FILES = {
     "APPS/BEE/MAIN.HQ": BEE_MAIN,
     "APPS/FAULT/APP.DD": app_dd("Fault", 'V: $$VAL,"count",8$$\n'),
     "APPS/FAULT/MAIN.HQ": FAULT_MAIN,
+    "APPS/MULTI/APP.DD": app_dd("Multi", 'V: $$VAL,"count",8$$\n$$BAR,"lvl",200$$\n$$BT,"A",1$$ $$BT,"B",2$$ $$BT,"C",3$$ $$BT,"Next","open:P2.DD"$$\n'),
+    "APPS/MULTI/P2.DD": b'P2: $$VAL,"count",8$$\n$$BT,"Hit",4$$\n',
+    "APPS/MULTI/MAIN.HQ": MULTI_MAIN,
+    "APPS/BADHQ/APP.DD": app_dd("Bad", "x\n"),
+    "APPS/BADHQ/MAIN.HQ": BADHQ_MAIN,
     "STALE.HQ": STALE_HQ,
 }
+
+MENU_APPS = [("BADHQ", "Bad", 1), ("BEE", "Bee", 1), ("ECHO", "Echo", 1), ("EVIL", "Evil", 1), ("FAULT", "Fault", 1),
+             ("FIN", "Fin", 1), ("FLOOD", "Flood", 1), ("MULTI", "Multi", 1), ("NUMONLY", "Num", 1), ("OTHER", "Other", 1),
+             ("OVER", "Over", 1)]
+BUSY = "this app needs a cell and cannot get one: all cells are busy"
 
 FREE = "No app is running. 1 cell(s) available."
 
@@ -350,6 +387,24 @@ def boot_hostile(tmpdir):
 
         base_repaints, base_px, _ = idle_live(vm)
 
+        # the Start menu with the cell busy: the menu comes back with the reason in its status line
+        r.start()
+        mid = max(tl.windows(vm))
+        mw, md = tl.menu(MENU_APPS, mid)
+        r.click_entry(mw, md, "app:FLOOD")
+        w = tl.windows(vm)
+        nid = max(w)
+        check(sorted(w) == [0, eid, nid] and w[nid][0] == tl.MENU_TITLE, f"choosing an app that needs the busy cell reopens the menu ({w})")
+        mw2 = tw.Win(nid, 0, tl.H - tw.TASKBAR_H - (2 * tw.B + tw.T + mw.rows * 16), 64, mw.rows, tl.MENU_TITLE)
+        mw2.content = td.picture(md.e, 0, BUSY, 64, mw.rows)[0]
+        epos2 = w[eid]
+        ewin2 = tw.Win(eid, epos2[1], epos2[2], COLS, ROWS, "Echo")
+        ewin2.content = td.picture(ed.e, 0, "/APPS/ECHO/APP.DD")[0]
+        r.screen([r.con, ewin2, mw2], nid, "the menu is back, wide enough, with the reason in its status line (pixel for pixel)")
+        vm.tap("esc")
+        time.sleep(0.5)
+        check(tl.ids(vm) == [0, eid], "Escape closes it; nothing else opened")
+
         n0 = tl.ids(vm)
         got = vm.since(vm.send("apps run FLOOD", 2))
         check("[LAUNCHER] cannot run FLOOD: this app needs a cell and cannot get one: all cells are busy" in got and tl.ids(vm) == n0,
@@ -389,13 +444,14 @@ def boot_hostile(tmpdir):
               f"the first string of the program is at the start of the cell's string pool (0x{int(p.group(1), 16) if p else 0:x}, data 0x{data_start:x})")
         res = cell_lines(out, "R")
         want = {i: -1 for i in range(1, 11)}
-        want.update({11: 0, 12: 0, 13: 0, 14: 0, 15: 0})
-        for i in range(1, 16):
+        want.update({11: 0, 12: 0, 13: 0, 14: 0, 15: 0, 16: -1, 17: -1})
+        for i in range(1, 18):
             what = {1: "name in the kernel", 2: "value in the kernel", 3: "name wrapping around the address space",
                     4: "value at the last address", 5: "name in the cell's code", 6: "value in the cell's code",
                     7: "null name", 8: "empty name", 9: "name of 64 bytes", 10: "value of 64 bytes",
                     11: "name and value of 63 bytes", 12: "name shell.picked", 13: "name shell.pick",
-                    14: "name audio.stop", 15: "markup as a value"}[i]
+                    14: "name audio.stop", 15: "markup as a value",
+                    16: "name filling the arena's last 8 bytes, no NUL before the end", 17: "value the same"}[i]
             check(res.get(i) == want[i], f"doc_set: {what} -> {want[i]} (got {res.get(i)})")
         check(out.count("<rejected doc_set") == 1, f"a cell's refused calls are reported once ({out.count('<rejected doc_set')} lines)")
         check("RISC-V EXCEPTION" not in out and "FATAL" not in out, "the kernel stays up")
@@ -438,6 +494,57 @@ def boot_hostile(tmpdir):
         owin = make_win(vid, opos, "Over", odoc, {"k0": "changed", "k15": "v15"}, "/APPS/OVER/APP.DD")
         r.screen([r.con, owin], vid, "an existing name still updates when the table is full; the refused name stays [no service]")
         vm.send(f"window close {vid}", 1.5)
+
+        # ---- BADHQ: a MAIN.HQ that does not compile -----------------------------------------------
+        n0 = tl.ids(vm)
+        got = vm.since(vm.send("apps run BADHQ", 2))
+        check("[LAUNCHER] cannot run BADHQ: MAIN.HQ did not compile: " in got and tl.ids(vm) == n0,
+              "a MAIN.HQ that does not compile says so, and nothing opens")
+
+        # ---- MULTI: a BAR driven by doc_set, and open: to another page with the cell running ----------
+        mdoc = ts.SvcDoc()
+        mdoc.text("V: ")
+        mdoc.val("count", 8)
+        mdoc.nl()
+        mdoc.bar("lvl", 200)
+        mdoc.nl()
+        for lab in ("A", "B", "C", "Next"):
+            mdoc.bt(lab, "")
+            mdoc.text(" ")
+        mdoc.nl()
+        mid_, out = run_doc(vm, "MULTI", 2.5)
+        mpos = tl.windows(vm)[mid_]
+        mst = "/APPS/MULTI/APP.DD"
+        vals = {"count": "zero", "lvl": "0"}
+        mwin = make_win(mid_, mpos, "Multi", mdoc, vals, mst)
+        r.screen([r.con, mwin], mid_, "MULTI: the BAR at 0 and the VAL set by the cell")
+        for lab, upd, what in (("A", {"count": "one", "lvl": "500"}, "a BAR set to \"500\" is half full"),
+                               ("B", {"lvl": "abc"}, "a BAR set to a non-number (\"abc\") is empty"),
+                               ("A", {"lvl": "500"}, "the BAR full again to half"),
+                               ("C", {"lvl": "-5"}, "a BAR set to a negative (\"-5\") is empty")):
+            vals.update(upd)
+            press(r, mwin, mdoc, lab)
+            mwin.content = shot(mdoc, vals, mst)
+            r.screen([r.con, mwin], mid_, what)
+        press(r, mwin, mdoc, "A")
+        vals.update({"lvl": "500"})
+        # open: another page of the app with its cell running: the values are still there
+        press(r, mwin, mdoc, "Next", wait=0.8)
+        d2 = ts.SvcDoc()
+        d2.text("P2: ")
+        d2.val("count", 8)
+        d2.nl()
+        d2.bt("Hit", "")
+        d2.nl()
+        mwin.title = "P2.DD"
+        mwin.content = shot(d2, vals, "/APPS/MULTI/P2.DD")
+        r.screen([r.con, mwin], mid_, "open:P2.DD with the cell running: the page shows the cell's value (one)")
+        press(r, mwin, d2, "Hit")
+        vals["count"] = "four"
+        mwin.content = shot(d2, vals, "/APPS/MULTI/P2.DD")
+        r.screen([r.con, mwin], mid_, "a numeric button on the second page still reaches the cell (count = four)")
+        vm.send(f"window close {mid_}", 1.5)
+        check(FREE in vm.since(vm.send("app", 1.5)), "MULTI closed: the cell is free")
 
         # ---- FLOOD --------------------------------------------------------------------------------
         fid, out = run_doc(vm, "FLOOD", 2.0)

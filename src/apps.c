@@ -36,7 +36,6 @@ typedef struct {
     char name[24];
 } DocBind;
 static DocBind s_doc[CELL_MAX];
-static Bool    s_doc_hook_set;
 
 // The document window bound to this cell's current job, or NULL.
 static Window* doc_of_cell(U32 cell) {
@@ -195,16 +194,15 @@ I32 apps_cell_start(const char* path, const char* name, char* why, U32 why_max) 
     CellResult r;
     I32 cell = cell_app_start(src, name, APPS_TIMEOUT_MS, &r);
     Free(src);
-    if (cell < 0) ksnprintf(why, why_max, "this app needs a cell and cannot get one: %s", r.reason[0] ? r.reason : "no cell available");
+    if (cell < 0) {
+        if (r.code == CELL_RESULT_REJECTED) ksnprintf(why, why_max, "MAIN.HQ did not compile: %s", r.reason[0] ? r.reason : "rejected");
+        else ksnprintf(why, why_max, "this app needs a cell and cannot get one: %s", r.reason[0] ? r.reason : "no cell available");
+    }
     return cell;
 }
 
 U0 apps_bind_doc(I32 cell, Window* doc, const char* name) {
     if (cell < 0 || (U32)cell >= CELL_MAX) return;
-    if (!s_doc_hook_set) {
-        cell_set_doc_hook(doc_hook);
-        s_doc_hook_set = TRUE;
-    }
     DocBind* b = &s_doc[cell];
     b->used = TRUE;
     b->win = doc->id;
@@ -218,12 +216,14 @@ U0 apps_cell_abandon(I32 cell) {
     if (cell >= 0) cell_app_stop((U32)cell);
 }
 
-Bool apps_doc_action(I32 cell, U32 gen, U32 n) {
-    if (cell >= 0 && (U32)cell < CELL_MAX && gen == cell_app_generation((U32)cell) && cell_app_running((U32)cell)
-        && cell_app_input((U32)cell, CELL_IN_ACTION | n))
-        return TRUE;
-    kprintf("[APP] button %u: no app is running for this document (or its queue is full)\n", (U64)n);
-    return FALSE;
+I32 apps_doc_action(I32 cell, U32 gen, U32 n) {
+    if (cell >= 0 && (U32)cell < CELL_MAX && gen == cell_app_generation((U32)cell) && cell_app_running((U32)cell)) {
+        if (cell_app_input((U32)cell, CELL_IN_ACTION | n)) return APPS_ACTION_SENT;
+        kprintf("[APP] button %u: the app's queue of events is full; the press is dropped\n", (U64)n);
+        return APPS_ACTION_FULL;
+    }
+    kprintf("[APP] button %u: no app is running for this document\n", (U64)n);
+    return APPS_ACTION_NOT_RUNNING;
 }
 
 U0 apps_doc_closed(U32 win, U32 cell, U32 gen) {
@@ -273,5 +273,6 @@ static const ShellExtension s_apps_shell = { apps_run_cmd, apps_help, NULL, NULL
 
 U0 apps_init(U0) {
     cell_set_app_hooks(frame_hook, end_hook);
+    cell_set_doc_hook(doc_hook);                // doc_set from a cell: stored per document, see doc_hook
     shell_register(&s_apps_shell);
 }

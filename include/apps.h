@@ -22,7 +22,11 @@ I32     apps_cell_start(const char* path, const char* name, char* why, U32 why_m
 // Ties the running cell to the document window doc (it is now the document's logic).
 U0      apps_bind_doc(I32 cell, Window* doc, const char* name);
 U0      apps_cell_abandon(I32 cell);                    // the document did not open: stop the cell
-Bool    apps_doc_action(I32 cell, U32 gen, U32 n);      // CELL_IN_ACTION | n; FALSE if that job is not running
+// CELL_IN_ACTION | n for the job (cell, gen): APPS_ACTION_SENT, _NOT_RUNNING (it ended, or none), or _FULL (its queue of 16 is full).
+#define APPS_ACTION_SENT 1
+#define APPS_ACTION_NOT_RUNNING 0
+#define APPS_ACTION_FULL (-1)
+I32     apps_doc_action(I32 cell, U32 gen, U32 n);
 U0      apps_doc_closed(U32 win, U32 cell, U32 gen);    // the document window closed
 #define APPS_MAIN_MAX  (64 * 1024)                      // bytes of MAIN.HQ accepted
 

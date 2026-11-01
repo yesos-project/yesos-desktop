@@ -12,7 +12,7 @@
 //
 // Tags: RED GREEN BLUE YELLOW CYAN MAGENTA WHITE GOLD EMERALD (text colour),
 // JU,0 / JU,1 (justify), BT,"label","action" or BT,"label",n (n: 0..0x3FFFFFFF, an
-// event for the document's cell, see launcher.h), LK,"label","action",
+// event for the document's cell, see apps.h), LK,"label","action",
 // CB,"label",id[,0|1], TR,"title", SP,"name"[,w[,h]] (name: cross, torus,
 // terminal, files or audio; any other name is an error),
 // APP,"title"[,sprite] (document metadata, no entry),
@@ -200,6 +200,7 @@ U0 dd_poll(U0);
 Bool dd_is_doc(const Window* w);
 U0   dd_cell_attach(Window* w, U32 cell, U32 gen);        // gen: cell_app_generation of the job
 Bool dd_cell_set(Window* w, U32 cell, U32 gen, const char* name, const char* value);   // FALSE: refused
+U0   dd_set_status(Window* w, const char* msg);          // the status line of a document window (a menu too)
 U0   dd_cell_ended(Window* w, const char* how);            // status line: the values are frozen
 U0 dd_poll_now(U0);                        // the same pass with no 100 ms limit (desktop bench)
 extern U64 dd_repaints;                     // element repaints since boot

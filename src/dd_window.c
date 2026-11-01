@@ -333,15 +333,27 @@ static Bool doc_key(Window* w, U32 key);
 // BT,"label",n: event n for the document's cell, or a message if it has none running.
 static U0 run_number(Window* w, U32 n) {
     DdWin* dw = (DdWin*)w->data;
-    if (apps_doc_action(dw->cell, dw->gen, n)) return;
-    ksnprintf(dw->msg, sizeof(dw->msg), "no app is running for button %u", (U64)n);
+    I32 r = apps_doc_action(dw->cell, dw->gen, n);
+    if (r == APPS_ACTION_SENT) {
+        if (dw->msg[0]) { dw->msg[0] = '\0'; draw(w); }   // an old message no longer holds
+        return;
+    }
+    ksnprintf(dw->msg, sizeof(dw->msg), r == APPS_ACTION_FULL ? "the app is busy: button %u dropped" : "no app is running for button %u", (U64)n);
     draw(w);
 }
 
 // ---- the cell of a document ----------------------------------------------------------------
 
+static U0 doc_close(Window* w);
+
 Bool dd_is_doc(const Window* w) {
-    return w && w->on_key == doc_key && w->data;
+    return w && w->on_close == doc_close && w->data;      // the Start menu is one too (it replaces on_key)
+}
+
+U0 dd_set_status(Window* w, const char* msg) {
+    if (!dd_is_doc(w)) return;
+    copy(((DdWin*)w->data)->msg, sizeof(((DdWin*)w->data)->msg), msg);
+    draw(w);
 }
 
 U0 dd_cell_attach(Window* w, U32 cell, U32 gen) {

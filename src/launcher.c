@@ -331,10 +331,21 @@ U0 launcher_seed(U0) {
 
 // ---- actions (service table) ------------------------------------------------------------------
 
+#define MENU_WHY_COLS 64                                     // wide enough for a reason in the status line
+
 static U0 act_app(const char* arg) {
     char why[96];
+    Bool from_menu = menu_window() != NULL;
     close_menu();                                            // the menu goes first, its window is free again
-    launcher_run(arg, why, sizeof(why));                     // says why on the console if it cannot
+    if (launcher_run(arg, why, sizeof(why)) || !from_menu) return;   // says why on the console if it cannot
+    launcher_menu();                                         // a choice in the menu opened nothing: it comes back with the reason
+    Window* w = menu_window();
+    if (!w) return;
+    if (w->cols < MENU_WHY_COLS) {
+        desktop_resize(w->id, MENU_WHY_COLS, w->rows);
+        desktop_move(w->id, 0, 0x7FFFFFF);
+    }
+    dd_set_status(w, why);
 }
 
 static U0 act_console(const char* arg) {
