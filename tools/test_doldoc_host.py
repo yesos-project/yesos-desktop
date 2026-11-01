@@ -8,7 +8,14 @@ phase feeds it random bytes and mutated valid documents (and out-of-memory
 injection: every allocation of every document fails in turn) and demands no sanitizer report, no leak and valid entries.
 Layout and hit test: known documents, then every fuzz document at 18 widths
 (0 and negative included) with the invariants checked in the driver.
-Non-zero exit status on failure.
+Sprites and justification: dd_justify against a brute force over every set of
+breaks (300 random paragraphs of up to 12 words, equal total cost, every line
+fits), justified layout from the rules (spare pixels to the first gaps, last
+line left-aligned, paragraph ends, fall-backs), and surf_line and dd_sprite
+(surface.c is linked as it is, with shims for the font and yesmath) on
+surfaces surrounded by guard words: nothing outside the surface or the row
+changes, clipped drawing equals the same drawing on a larger canvas, any size,
+position and id is safe. Non-zero exit status on failure.
 """
 import os
 import random
@@ -89,6 +96,8 @@ static void dump(Dd* d) {
 }
 
 
+static int segs_ok(Dd* d, I32 eff);
+
 static int layout_ok(Dd* d, I32 width) {
     I32 eff = width < 8 ? 8 : width;
     dd_layout(d, width);
@@ -106,7 +115,7 @@ static int layout_ok(Dd* d, I32 width) {
         if ((long long)e->x + e->w > eff && !(e->x == 0 && e->w > eff)) return 0;   /* only a single wide element overflows */
         if ((long long)e->y + e->h > d->height) return 0;
     }
-    return 1;
+    return segs_ok(d, eff);
 }
 
 static int hits_ok(Dd* d, unsigned* rs) {
@@ -153,12 +162,230 @@ static int layouts_ok(Dd* d, long doc) {
     return 1;
 }
 
+
+/* surface.c is linked as it is; these stand in for the core's font and yesmath */
+const U8* font_glyph(U32 cp) { static const U8 z[16]; (void)cp; return z; }
+U32 font_utf8_next(const char** s) { return (U8)*(*s)++; }
+void ym_fill32(U32* d, U32 v, U64 n) { while (n--) *d++ = v; }
+void ym_memcpy(void* d, const void* s, U64 n) { memmove(d, s, n); }
+
+static void dump_segs(Dd* d) {
+    for (U32 i = 0; i < d->nsegs; i++) {
+        DdSeg* g = &d->segs[i];
+        printf("S\t%u\t%u\t%u\t%d\t%d\n", g->entry, (unsigned)g->off, (unsigned)g->len, g->x, g->y);
+    }
+}
+
+/* Every non-space run of a justified TEXT is exactly one piece, in order, inside the window and the document */
+static int segs_ok(Dd* d, I32 eff) {
+    U32 total = 0;
+    if (!d->justify && (d->nsegs || d->segs)) return 0;
+    for (U32 i = 0; i < d->count; i++) {
+        DdEntry* e = &d->e[i];
+        if (!e->segn) continue;
+        if (e->kind != DD_TEXT || e->seg0 + e->segn > d->nsegs) return 0;
+        U32 tl = 0, pos = 0;
+        while (e->text[tl]) tl++;
+        for (U32 k = 0; k < e->segn; k++) {
+            DdSeg* g = &d->segs[e->seg0 + k];
+            U32 run = 0;
+            while (pos < tl && e->text[pos] == ' ') pos++;
+            while (pos + run < tl && e->text[pos + run] != ' ') run++;
+            if (g->entry != i || g->off != pos || g->len != run || !run) return 0;
+            if (g->x < 0 || (long long)g->x + run * 8 > eff || g->y < 0 || (long long)g->y + 16 > d->height) return 0;
+            if (g->x < e->x || (long long)g->x + run * 8 > (long long)e->x + e->w || g->y < e->y || g->y + 16 > e->y + e->h) return 0;
+            pos += run;
+        }
+        while (pos < tl && e->text[pos] == ' ') pos++;
+        if (pos != tl) return 0;
+        total += e->segn;
+    }
+    return total == d->nsegs;
+}
+
+/* ---- dd_justify ---- */
+static int just_main(void) {
+    int cases;
+    if (scanf("%d", &cases) != 1) return 3;
+    while (cases--) {
+        int W, S, N;
+        if (scanf("%d %d %d", &W, &S, &N) != 3) return 3;
+        U16* w = malloc((N ? N : 1) * sizeof(U16));         /* exact sizes: the sanitizer sees an overrun */
+        U16* le = malloc((N ? N : 1) * sizeof(U16));
+        for (int i = 0; i < N; i++) { int v; if (scanf("%d", &v) != 1) return 3; w[i] = (U16)v; }
+        U32 r = dd_justify(w, (U32)N, W, S, le);
+        printf("%u", r);
+        for (U32 k = 0; k < r; k++) printf(" %u", (unsigned)le[k]);
+        printf("\n");
+        free(w); free(le);
+    }
+    return 0;
+}
+
+/* ---- surf_line and dd_sprite on guard-word surfaces ---- */
+#define GUARD 0xDEADBEEFu
+typedef struct { U32* buf; size_t total, lead; Surface s; I32 w, h; U32 pitch; } GS;
+
+static void gs_make(GS* g, I32 w, I32 h, U32 extra, U32 bg) {
+    g->w = w; g->h = h; g->pitch = (U32)w + extra;
+    g->lead = 4 * (size_t)g->pitch + 8;
+    g->total = g->lead * 2 + (size_t)g->pitch * h;
+    g->buf = malloc(g->total * 4);
+    for (size_t i = 0; i < g->total; i++) g->buf[i] = GUARD;
+    g->s.px = g->buf + g->lead; g->s.w = w; g->s.h = h; g->s.pitch = g->pitch; g->s.damage = 0; g->s.owner = 0;
+    for (I32 y = 0; y < h; y++) for (I32 x = 0; x < w; x++) g->s.px[(size_t)y * g->pitch + x] = bg;
+}
+static int gs_guard_ok(GS* g) {
+    for (size_t i = 0; i < g->lead; i++) if (g->buf[i] != GUARD || g->buf[g->total - 1 - i] != GUARD) return 0;
+    for (I32 y = 0; y < g->h; y++)
+        for (U32 x = (U32)g->w; x < g->pitch; x++) if (g->s.px[(size_t)y * g->pitch + x] != GUARD) return 0;
+    return 1;
+}
+static void gs_free(GS* g) { free(g->buf); }
+static unsigned rnd(unsigned* rs) { *rs = *rs * 1664525u + 1013904223u; return *rs >> 8; }
+static int rnd_in(unsigned* rs, int lo, int hi) { return lo + (int)(rnd(rs) % (unsigned)(hi - lo + 1)); }
+static void chk(const char* name, int ok) { printf("CHK\t%s\t%d\n", name, ok); }
+
+static const int EXT[] = { -2147483647 - 1, -2147483647, -1000000, -70000, -4097, -4096, -100, -1, 0, 1, 50, 100, 4095, 4096, 70000, 1000000, 2147483646, 2147483647 };
+#define NEXT (int)(sizeof EXT / sizeof EXT[0])
+
+static int line_main(void) {
+    unsigned rs = 777;
+    int pix = 1, ends = 1, equiv = 1, guard = 1;
+    for (int t = 0; t < 400; t++) {                                   /* what a line is */
+        GS g; gs_make(&g, 200, 200, 0, 0);
+        int x0 = rnd_in(&rs, 10, 189), y0 = rnd_in(&rs, 10, 189), x1 = rnd_in(&rs, 10, 189), y1 = rnd_in(&rs, 10, 189);
+        if (t % 5 == 0) y1 = y0;
+        if (t % 7 == 0) x1 = x0;
+        surf_line(&g.s, x0, y0, x1, y1, 0xFFFFFF);
+        int dx = abs(x1 - x0), dy = abs(y1 - y0), sx = x1 >= x0 ? 1 : -1, sy = y1 >= y0 ? 1 : -1, major = dx > dy ? dx : dy;
+        static int perk[400]; memset(perk, 0, sizeof perk);
+        int lit = 0;
+        for (int y = 0; y < 200; y++) for (int x = 0; x < 200; x++) if (g.s.px[y * 200 + x] == 0xFFFFFF) {
+            lit++;
+            long long a = dx >= dy ? (long long)(x - x0) * sx : (long long)(y - y0) * sy;      /* steps along the longer side */
+            long long m = dx >= dy ? (long long)(y - y0) * sy : (long long)(x - x0) * sx;      /* and across it */
+            long long lo = dx >= dy ? dx : dy, sh = dx >= dy ? dy : dx;
+            if (a < 0 || a > major) { pix = 0; continue; }
+            perk[a]++;
+            long long e = 2 * lo * m - 2 * sh * a;
+            if (m < 0 || e > lo || e < -lo) pix = 0;                 /* within half a pixel of the true line */
+        }
+        if (lit != major + 1) pix = 0;
+        for (int k = 0; k <= major; k++) if (perk[k] != 1) pix = 0;
+        if (g.s.px[y0 * 200 + x0] != 0xFFFFFF || g.s.px[y1 * 200 + x1] != 0xFFFFFF) ends = 0;
+        gs_free(&g);
+    }
+    chk("line_pixels", pix);
+    chk("line_ends", ends);
+    for (int t = 0; t < 3000; t++) {                                  /* clipped = the same line on a larger canvas, cropped */
+        GS g, big;
+        int W = rnd_in(&rs, 1, 70), H = rnd_in(&rs, 1, 50);
+        gs_make(&g, W, H, (U32)rnd_in(&rs, 0, 5), 0x111111);
+        gs_make(&big, 500, 400, 0, 0x111111);
+        int OX = 200, OY = 150;
+        int x0 = rnd_in(&rs, -150, 220), y0 = rnd_in(&rs, -150, 200), x1 = rnd_in(&rs, -150, 220), y1 = rnd_in(&rs, -150, 200);
+        surf_line(&g.s, x0, y0, x1, y1, 0xFFFFFF);
+        surf_line(&big.s, x0 + OX, y0 + OY, x1 + OX, y1 + OY, 0xFFFFFF);
+        for (int y = 0; y < H; y++) for (int x = 0; x < W; x++)
+            if (g.s.px[(size_t)y * g.pitch + x] != big.s.px[(size_t)(y + OY) * 500 + x + OX]) equiv = 0;
+        if (!gs_guard_ok(&g)) guard = 0;
+        gs_free(&g); gs_free(&big);
+    }
+    chk("line_clip_equals_canvas", equiv);
+    chk("line_guard_words", guard);
+    int far = 1;                                                       /* extreme coordinates: no hang, no stray write */
+    for (int a = 0; a < NEXT; a++) for (int b = 0; b < NEXT; b++) {
+        GS g; gs_make(&g, 37, 23, 3, 0);
+        surf_line(&g.s, EXT[a], EXT[b], EXT[(a + 5) % NEXT], EXT[(b + 3) % NEXT], 0xFFFFFF);
+        surf_line(&g.s, EXT[a], 5, EXT[b], 5, 0xFFFFFF);
+        surf_line(&g.s, 7, EXT[a], 7, EXT[b], 0xFFFFFF);
+        if (!gs_guard_ok(&g)) far = 0;
+        gs_free(&g);
+    }
+    chk("line_extreme_coordinates", far);
+    GS g; gs_make(&g, 20, 10, 0, 0);                                  /* across the whole range, still drawn where visible */
+    surf_line(&g.s, -2147483647 - 1, 4, 2147483647, 4, 0xFFFFFF);
+    int row = 1; for (int x = 0; x < 20; x++) if (g.s.px[4 * 20 + x] != 0xFFFFFF) row = 0;
+    surf_line(&g.s, -2147483647 - 1, -2147483647 - 1, 2147483647, 2147483647, 0xAAAAAA);
+    chk("line_spans_whole_int_range", row && g.s.px[5 * 20 + 5] == 0xAAAAAA && g.s.px[9 * 20 + 9] == 0xAAAAAA && gs_guard_ok(&g));
+    gs_free(&g);
+    Surface none = { 0, 0, 0, 0, 0, 0 };                               /* an empty surface */
+    surf_line(&none, 0, 0, 5, 5, 1);
+    chk("line_empty_surface", 1);
+    return 0;
+}
+
+static int sprite_main(void) {
+    unsigned rs = 4242;
+    int guard = 1, equiv = 1, boxed = 1, ink = 1, nothing = 1, fgok = 1;
+    static const int SZ[] = { -2147483647 - 1, -65536, -5, -1, 0, 1, 2, 3, 4, 5, 8, 12, 16, 24, 33, 40, 100, 4095, 4096, 4097, 65535, 2147483647 };
+    const int NSZ = (int)(sizeof SZ / sizeof SZ[0]);
+    for (int t = 0; t < 6000; t++) {                                  /* any id, size and position is safe */
+        GS g; gs_make(&g, rnd_in(&rs, 1, 90), rnd_in(&rs, 1, 70), (U32)rnd_in(&rs, 0, 4), 0x222222);
+        U32 id = (U32)rnd_in(&rs, 0, 13);
+        int x = (t & 1) ? EXT[rnd_in(&rs, 0, NEXT - 1)] : rnd_in(&rs, -120, 120);
+        int y = (t & 2) ? EXT[rnd_in(&rs, 0, NEXT - 1)] : rnd_in(&rs, -120, 120);
+        int w = SZ[rnd_in(&rs, 0, NSZ - 1)], h = SZ[rnd_in(&rs, 0, NSZ - 1)];
+        dd_sprite(&g.s, id, x, y, w, h, 0x00FF0000u);
+        if (!gs_guard_ok(&g)) guard = 0;
+        gs_free(&g);
+    }
+    chk("sprite_guard_words", guard);
+    for (U32 id = 0; id <= 12; id++) {
+        for (int t = 0; t < 120; t++) {                               /* clipped = the same sprite on a larger canvas */
+            GS g, big;
+            int W = rnd_in(&rs, 1, 70), H = rnd_in(&rs, 1, 60);
+            gs_make(&g, W, H, (U32)rnd_in(&rs, 0, 3), 0x222222);
+            gs_make(&big, 500, 400, 0, 0x222222);
+            int w = rnd_in(&rs, 1, 80), h = rnd_in(&rs, 1, 80), x = rnd_in(&rs, -100, 110), y = rnd_in(&rs, -100, 100);
+            dd_sprite(&g.s, id, x, y, w, h, 0x00FF0000u);
+            dd_sprite(&big.s, id, x + 200, y + 150, w, h, 0x00FF0000u);
+            for (int yy = 0; yy < H; yy++) for (int xx = 0; xx < W; xx++)
+                if (g.s.px[(size_t)yy * g.pitch + xx] != big.s.px[(size_t)(yy + 150) * 500 + xx + 200]) equiv = 0;
+            gs_free(&g); gs_free(&big);
+        }
+        for (int w = 1; w <= 48; w++) for (int h = 1; h <= 48; h += (w % 5 ? 7 : 1)) {   /* confined to its box, draws something */
+            GS g; gs_make(&g, 120, 120, 0, 0x222222);
+            dd_sprite(&g.s, id, 30, 30, w, h, 0x00FF0000u);
+            int any = 0, red = 0;
+            for (int yy = 0; yy < 120; yy++) for (int xx = 0; xx < 120; xx++) {
+                U32 v = g.s.px[yy * 120 + xx];
+                if (v != 0x222222) { any = 1; if (xx < 30 || xx >= 30 + w || yy < 30 || yy >= 30 + h) boxed = 0; }
+                if (v == 0x00FF0000u) red = 1;
+            }
+            if (id >= 1 && id <= 9 && w >= 12 && h >= 12) { if (!any) ink = 0; }
+            if (id >= 1 && id <= 9 && w >= 16 && h >= 16 && !red && id != DD_SP_TERMINAL) fgok = 0;
+            if ((id == 0 || id > 9) && any) nothing = 0;
+            gs_free(&g);
+        }
+        GS z; gs_make(&z, 50, 50, 0, 0x222222);                        /* nothing for a zero or negative side */
+        dd_sprite(&z.s, id, 5, 5, 0, 20, 0xFF0000); dd_sprite(&z.s, id, 5, 5, 20, 0, 0xFF0000);
+        dd_sprite(&z.s, id, 5, 5, -3, 20, 0xFF0000); dd_sprite(&z.s, id, 5, 5, 20, -3, 0xFF0000);
+        for (int i = 0; i < 2500; i++) if (z.s.px[i] != 0x222222) nothing = 0;
+        gs_free(&z);
+    }
+    chk("sprite_clipped_equals_canvas", equiv);
+    chk("sprite_inside_its_box", boxed);
+    chk("sprite_draws_ink", ink);
+    chk("sprite_uses_fg", fgok);
+    chk("sprite_unknown_id_or_empty_box_draws_nothing", nothing);
+    GS e; gs_make(&e, 10, 10, 0, 0);
+    Surface none = { 0, 0, 0, 0, 0, 0 };                               /* empty surface, NULL surface */
+    dd_sprite(&none, DD_SP_CROSS, 0, 0, 20, 20, 1);
+    dd_sprite(NULL, DD_SP_CROSS, 0, 0, 20, 20, 1);
+    chk("sprite_empty_or_null_surface", gs_guard_ok(&e));
+    gs_free(&e);
+    return 0;
+}
+
 static void dump_layout(Dd* d) {
     printf("H\t%d\n", (int)d->height);
     for (U32 i = 0; i < d->count; i++) {
         DdEntry* e = &d->e[i];
         printf("%d\t%d\t%d\t%d\t%d\n", (int)e->kind, e->x, e->y, e->w, e->h);
     }
+    dump_segs(d);
 }
 
 /* lay W op...: parse stdin, lay out at W, run the ops (hit:x:y prints the index or -1,
@@ -169,7 +396,10 @@ static int lay_main(int argc, char** argv) {
     Dd* d = dd_parse(buf, n);
     if (!d) return 3;
     I32 width = atoi(argv[2]);
+    for (int a = 3; a < argc; a++) if (!strcmp(argv[a], "oom")) { calls = 0; fail_at = 1; }   /* the layout's first allocation fails */
     dd_layout(d, width);
+    fail_at = 0;
+    if (!segs_ok(d, width < 8 ? 8 : width)) return 5;
     for (int a = 3; a < argc; a++) {
         int x, y, i;
         if (sscanf(argv[a], "hit:%d:%d", &x, &y) == 2) {
@@ -189,6 +419,9 @@ static int lay_main(int argc, char** argv) {
 
 int main(int argc, char** argv) {
     if (argc > 2 && !strcmp(argv[1], "lay")) return lay_main(argc, argv);
+    if (argc > 1 && !strcmp(argv[1], "just")) return just_main();
+    if (argc > 1 && !strcmp(argv[1], "line")) return line_main();
+    if (argc > 1 && !strcmp(argv[1], "sprite")) return sprite_main();
     int fuzz = argc > 1 && !strcmp(argv[1], "fuzz");
     if (!fuzz) {                                   /* one document on stdin: print it */
         char* buf = malloc(DD_MAX_SOURCE + 64);
@@ -244,7 +477,7 @@ def build(d):
     exe = os.path.join(d, "dd_host")
     subprocess.run(["clang", "-O1", "-g", "-Wall", "-Wextra", "-fno-builtin", "-fsanitize=address,undefined",
                     "-fno-sanitize-recover=all", "-I", os.path.join(CORE, "include"), "-I", os.path.join(ROOT, "include"),
-                    drv, os.path.join(ROOT, "src", "dd_parse.c"), os.path.join(ROOT, "src", "dd_layout.c"), "-o", exe], check=True)
+                    drv] + [os.path.join(ROOT, "src", f) for f in ("dd_parse.c", "dd_layout.c", "dd_justify.c", "dd_sprite.c", "surface.c")] + ["-o", exe], check=True)
     return exe
 
 
@@ -282,8 +515,8 @@ def entry(src):
 
 
 class Lay:
-    def __init__(self, height, rows, ops):
-        self.height, self.rows, self.ops = height, rows, ops
+    def __init__(self, height, rows, ops, segs=()):
+        self.height, self.rows, self.ops, self.segs = height, rows, ops, list(segs)
 
 
 def layout(src, width, *ops):
@@ -296,13 +529,237 @@ def layout(src, width, *ops):
     got = [l.split("\t") for l in lines if l]
     ops_out = [l[1:] for l in got if l[0] in ("HIT", "TOG")]
     h = [l for l in got if l[0] == "H"][0]
-    rows = [(KINDS[int(l[0])],) + tuple(int(v) for v in l[1:]) for l in got if l[0] not in ("H", "HIT", "TOG")]
-    return Lay(int(h[1]), rows, ops_out)
+    rows = [(KINDS[int(l[0])],) + tuple(int(v) for v in l[1:]) for l in got if l[0] not in ("H", "HIT", "TOG", "S")]
+    segs = [tuple(int(v) for v in l[1:]) for l in got if l[0] == "S"]
+    return Lay(int(h[1]), rows, ops_out, segs)
 
 
 def hit(src, width, x, y, *ops):
     """Index of the entry dd_hit finds after ops, or -1."""
     return int(layout(src, width, *ops, f"hit:{x}:{y}").ops[-1][0])
+
+
+
+# ---- justification: the cost, a brute force, and the layout from the rules ----------------------
+
+def demerit(slack, width, last):
+    """The lab's Knuth-Plass demerits (yesos-lab/doldoc/doldoc_knuth_plass.c), integer; 100000 for an overfull single word."""
+    if slack < 0:
+        return 100000
+    if last:
+        return 10
+    ratio = slack * 100 // width
+    return (1 + ratio ** 3 // 10000) ** 2
+
+
+def cost_of(ws, ends, width, space):
+    """Total cost of breaking at ends (one past each line's last word), None if a line of several words does not fit."""
+    total, a = 0, 0
+    for b in ends:
+        nat = sum(ws[a:b]) + (b - a - 1) * space
+        if b - a > 1 and nat > width:
+            return None
+        total += demerit(width - nat, width, b == len(ws))
+        a = b
+    return total
+
+
+def brute(ws, width, space):
+    n, best = len(ws), None
+    for mask in range(1 << (n - 1)):
+        ends = [i + 1 for i in range(n - 1) if mask >> i & 1] + [n]
+        c = cost_of(ws, ends, width, space)
+        if c is not None and (best is None or c < best):
+            best = c
+    return best
+
+
+def run_justify(cases):
+    text = f"{len(cases)}\n" + "".join(f"{w} {sp} {len(ws)} " + " ".join(map(str, ws)) + "\n" for w, sp, ws in cases)
+    r = subprocess.run([EXE, "just"], input=text.encode(), capture_output=True)
+    if r.returncode != 0:
+        raise RuntimeError(f"just: exit {r.returncode} {r.stderr.decode()[:400]}")
+    return [[int(v) for v in l.split()] for l in r.stdout.decode().strip("\n").split("\n")]
+
+
+def test_justify():
+    rng = random.Random(5)
+    cases = []
+    for _ in range(300):
+        n = rng.randrange(1, 13)
+        ws = [rng.randrange(1, 121) for _ in range(n)]
+        cases.append((rng.randrange(max(ws), max(ws) + 300), rng.randrange(1, 11), ws))
+    got = run_justify(cases)
+    ok_shape = ok_fit = ok_cost = True
+    worst = ""
+    for (width, sp, ws), g in zip(cases, got):
+        cnt, ends = g[0], g[1:]
+        if cnt != len(ends) or cnt < 1 or ends[-1] != len(ws) or any(b <= a for a, b in zip([0] + ends, ends)):
+            ok_shape = False
+            continue
+        c = cost_of(ws, ends, width, sp)
+        if c is None:
+            ok_fit = False
+        elif c != brute(ws, width, sp):
+            ok_cost = False
+            worst = f"{width} {sp} {ws}: got {c}, best {brute(ws, width, sp)}"
+    check(ok_shape, "dd_justify: 300 random paragraphs, line ends strictly increase to n and match the count")
+    check(ok_fit, "dd_justify: every line fits the width")
+    check(ok_cost, "dd_justify: the total cost equals the minimum over every set of breaks (brute force, 300 paragraphs of up to 12 words) " + worst)
+    # words wider than the width: a line of its own, everything else still optimal
+    cases = []
+    for _ in range(80):
+        n = rng.randrange(1, 11)
+        ws = [rng.randrange(1, 121) for _ in range(n)]
+        cases.append((rng.randrange(1, 130), rng.randrange(1, 11), ws))
+    got = run_justify(cases)
+    ok = True
+    for (width, sp, ws), g in zip(cases, got):
+        ends = g[1:]
+        c = cost_of(ws, ends, width, sp) if ends and g[0] == len(ends) and ends[-1] == len(ws) else None
+        ok = ok and c is not None and c == brute(ws, width, sp)
+    check(ok, "dd_justify: with words wider than the width, still the minimum; the wide word is a line of its own")
+    r = run_justify([(100, 8, []), (100, 8, [1] * 513), (100, 8, [1] * 512), (2147483647, 8, [1] * 512),
+                     (0, 8, [10, 20, 30]), (-5, 8, [10, 20]), (100, -3, [10, 20, 30]), (100, 8, [0, 0, 0]), (100, 8, [65535] * 3)])
+    check(r[0] == [0] and r[1] == [0], "dd_justify: no words, or more than DD_MAX_WORDS, give 0 lines")
+    check(r[2][0] >= 1 and r[2][-1] == 512 and r[3] == [1, 512], "dd_justify: 512 words are fine; a huge width makes one line")
+    check(r[4] == [3, 1, 2, 3] and r[5] == [2, 1, 2], "dd_justify: width 0 or negative: a line a word, no crash")
+    check(r[6][-1] == 3 and r[7] == [1, 3] and r[8] == [3, 1, 2, 3], "dd_justify: negative space, zero-width words, 65535-wide words")
+
+
+def seg_words(L, texts):
+    """Group the pieces of a Lay into words (a word continues into the next entry when the piece ends its entry and the
+    next starts the next entry), then into lines by y. texts[i] is entry i's text. -> [[(x, y, width_px)]] per line."""
+    words, prev = [], None
+    for (ent, off, ln, x, y) in L.segs:
+        glued = (prev is not None and prev[0] + 1 == ent and prev[1] + prev[2] == len(texts[prev[0]]) and off == 0
+                 and prev[4] == y and x == prev[3] + prev[2] * 8)
+        if glued:
+            words[-1][2] += ln * 8
+        else:
+            words.append([x, y, ln * 8])
+        prev = (ent, off, ln, x, y)
+    lines = {}
+    for w in words:
+        lines.setdefault(w[1], []).append(tuple(w))
+    return [v for _, v in sorted(lines.items())]
+
+
+def check_paragraph(src, texts, width, expect_words, label):
+    """A justified paragraph at the start of src laid out at width: words as given, lines every 18 px, the cost minimal,
+    spare pixels to the first gaps, the last line left-aligned with one-cell spaces."""
+    L = layout(src, width)
+    lines = seg_words(L, texts)
+    flat = [w for ln in lines for w in ln]
+    ws = [w[2] for w in flat]
+    if ws != [len(w) * 8 for w in expect_words]:
+        check(False, f"{label}: words {ws} are not {[len(w) * 8 for w in expect_words]}")
+        return False
+    ends, k = [], 0
+    for ln in lines:
+        k += len(ln)
+        ends.append(k)
+    eff = max(width, 8)
+    ok = [ln[0][1] for ln in lines] == [18 * i for i in range(len(lines))]
+    c = cost_of(ws, ends, eff, 8)
+    if c is None or c != brute(ws, eff, 8):
+        ok = False
+    for i, ln in enumerate(lines):
+        nat = sum(w[2] for w in ln) + 8 * (len(ln) - 1)
+        gaps = len(ln) - 1
+        last = i == len(lines) - 1
+        if ln[0][0] != 0:
+            ok = False
+        if last or gaps == 0:
+            extra = [0] * gaps
+        else:
+            sl = eff - nat
+            extra = [sl // gaps + (1 if g < sl % gaps else 0) for g in range(gaps)]
+        x = 0
+        for j, w in enumerate(ln):
+            ok = ok and w[0] == x
+            x += w[2] + (8 + extra[j] if j < gaps else 0)
+    check(ok, f"{label}: minimal cost, first gaps get the spare pixels, last line left-aligned")
+    return ok
+
+
+def test_justified_layout():
+    rng = random.Random(77)
+    base = "aa bb cc dd ee ff gg hh ii jj kk ll"
+    ju = "$$JU,1$$"
+    check(layout(ju + base, 80).segs != [] and layout(base, 80).segs == [] and layout("$$JU,1$$$$JU,0$$" + base, 80).segs == [],
+          "justify: pieces only with JU,1 as the last JU tag; none without a tag or after JU,0")
+    for w in (80, 100, 203, 640):
+        check(layout("$$JU,1$$$$JU,0$$" + base, w).rows == layout(base, w).rows and layout("$$JU,1$$$$JU,0$$" + base, w).height == layout(base, w).height,
+              f"justify off: the layout is the plain one (width {w})")
+    ok = True
+    for t in range(60):
+        words = ["".join(rng.choice("abcdefghijkl") for _ in range(rng.randrange(1, 9))) for _ in range(rng.randrange(1, 13))]
+        text = " ".join(words)
+        width = rng.choice([rng.randrange(80, 400), 80 + 8 * rng.randrange(0, 40)])
+        if max(len(w) for w in words) * 8 > width:
+            continue
+        cuts = sorted(rng.sample(range(1, len(text)), min(len(text) - 1, rng.randrange(0, 4)))) if len(text) > 1 else []
+        src, pieces, last = ju, [], 0
+        for c in cuts + [len(text)]:
+            pieces.append(text[last:c])
+            last = c
+        pieces = [p for p in pieces if p]
+        src += "$$RED$$".join(pieces)
+        if not check_paragraph(src, pieces, width, words, f"justify random #{t} width {width} {len(cuts)} colour changes"):
+            ok = False
+    # known paragraph
+    check_paragraph(ju + "a bb ccc dddd eeeee ff g hhh ii jjjjjj kk l mmmm", ["a bb ccc dddd eeeee ff g hhh ii jjjjjj kk l mmmm"], 120,
+                    "a bb ccc dddd eeeee ff g hhh ii jjjjjj kk l mmmm".split(), "justify known paragraph at 120")
+    # the last line is left-aligned with plain spaces
+    L = layout(ju + "aaaa bbbb cccc dddd eeee ff", 100)
+    lines = seg_words(L, ["aaaa bbbb cccc dddd eeee ff"])
+    last = lines[-1] if lines else []
+    check(len(lines) >= 2 and last[0][0] == 0 and all(b[0] - (a[0] + a[2]) == 8 for a, b in zip(last, last[1:])),
+          f"justify: the last line has plain one-cell spaces ({lines})")
+    check(any(len(ln) > 1 and (ln[-1][0] + ln[-1][2]) == 100 for ln in lines[:-1]), "justify: a full line ends exactly at the width")
+    # a paragraph ends at a newline: each is set on its own, the last line of each left-aligned
+    one = layout(ju + "aa bb cc dd ee ff gg", 100)
+    two = layout(ju + "aa bb cc dd ee ff gg\n" + "aa bb cc dd ee ff gg", 100)
+    n1 = len(one.segs)
+    second = [(o, l_, x, y - two.rows[2][2]) for (e, o, l_, x, y) in two.segs[n1:]]
+    check(n1 == 7 and len(two.segs) == 14 and two.segs[:n1] == one.segs and second == [(o, l_, x, y) for (e, o, l_, x, y) in one.segs],
+          "justify: a paragraph ends at a newline, the next is set on its own")
+    # a paragraph ends at a non-text entry; text that starts after it, mid-line, is wrapped as before
+    L = layout(ju + 'aa bb cc dd ee ff gg $$BT,"Go","x"$$ hh ii jj kk', 100)
+    ents = {s_[0] for s_ in L.segs}
+    check(ents == {0} and L.rows[2][0] == "TEXT" and L.rows[2][1:] != (0, 0, 0, 0) and
+          layout(ju + 'aa bb cc dd ee ff gg $$BT,"Go","x"$$ hh ii jj kk', 100).rows[2][0] == "TEXT",
+          "justify: a button ends the paragraph; the text after it, mid-line, is not justified")
+    L = layout(ju + 'aa bb cc\n$$BT,"Go","x"$$', 100)
+    check(hit(ju + 'aa bb cc\n$$BT,"Go","x"$$', 100, 4, L.rows[2][2] + 4) == 2, "justify: a button below a paragraph is hit where it is")
+    L = layout(ju + 'aa bb cc dd ee ff\n$$LK,"l","x"$$ gg hh', 100)
+    check({s_[0] for s_ in L.segs} == {0}, "justify: text after a link, mid-line, is not justified")
+    # a text entry that is only spaces, and one that is empty of words
+    L = layout(ju + "   $$RED$$aa bb\n", 80)
+    check(L.segs and L.segs[0][3] == 0, "justify: leading spaces are dropped, the first word at x 0")
+    # words wider than the window: the paragraph is wrapped as in layout (no pieces), same boxes as without JU
+    wide = "aa bb " + "w" * 20 + " cc dd"
+    check(layout(ju + wide, 80).segs == [] and layout(ju + wide, 80).rows == layout(wide, 80).rows, "justify: a word wider than the window: wrapped as before, not justified")
+    check(layout(ju + "aa bb " + "w" * 10 + " cc", 80).segs != [], "justify: a word exactly the window's width is justified")
+    # 512 words and 513 words
+    for n, expect in ((512, True), (513, False)):
+        src = ju + " ".join(["a"] * n)
+        L = layout(src, 200)
+        check((len(L.segs) == n) == expect and (expect or (L.segs == [] and L.rows == layout(" ".join(["a"] * n), 200).rows)),
+              f"justify: {n} words in a paragraph are {'justified' if expect else 'wrapped as before'}")
+    # more pieces than DD_MAX_SEGS: nothing is justified
+    big = (ju + ("a b c d e f g h\n" * 1100))[:200000]
+    check(layout(big, 200).segs == [] or len(layout(big, 200).segs) <= 8192, "justify: over DD_MAX_SEGS pieces never overflow")
+    # no memory: the paragraph is wrapped as before
+    L = layout(ju + base, 80, "oom")
+    check(L.segs == [] and L.rows == layout(base, 80).rows, "justify: when the pieces cannot be allocated, the layout is the plain one")
+    # layout twice (widths change): old pieces are replaced, not added
+    d2 = layout(ju + base, 80)
+    check(d2.segs == layout(ju + base, 80).segs and len(d2.segs) == 12, "justify: 12 words, 12 pieces")
+    # a sprite among text, and a tree: other entries are unaffected
+    L = layout(ju + '$$TR,"T"$$\naa bb cc dd ee ff gg hh\n$$SP,"cross"$$ x', 100, "tog:0")
+    check(L.segs == [] and L.rows[2][1:] == (0, 0, 0, 0), "justify: nothing is justified in a folded tree")
 
 
 def fuzz(seeds):
@@ -346,6 +803,17 @@ def fuzz(seeds):
     return r.returncode, r.stdout.decode().strip(), r.stderr.decode()[:600]
 
 
+
+def test_surface():
+    for mode, labels in (("line", None), ("sprite", None)):
+        r = subprocess.run([EXE, mode], capture_output=True)
+        out = r.stdout.decode()
+        res = [l.split("\t") for l in out.split("\n") if l.startswith("CHK")]
+        check(r.returncode == 0 and bool(res), f"{mode} driver ran under the sanitizers (exit {r.returncode}) {r.stderr.decode()[:300]}")
+        for _, name, v in res:
+            check(v == "1", f"{'surf_line' if mode == 'line' else 'dd_sprite'}: {name}")
+
+
 def main():
     global EXE
     EXE = build(tempfile.mkdtemp(prefix="yesos_dd_"))
@@ -371,6 +839,11 @@ def main():
     check((e.kind, e.text, e.w, e.h) == ("SPRITE", "torus", 40, 30), "SP: name and size")
     e = entry('$$SP,"cross"$$')
     check((e.w, e.h) == (24, 24), "SP: default size 24x24")
+    check([entry(f'$$SP,"{n}"$$').num for n in ("cross", "torus", "terminal", "files", "audio")] == [1, 2, 7, 8, 9],
+          "SP: the five names map to DD_SP_CROSS, TORUS, TERMINAL, FILES, AUDIO")
+    for bad in ("box", "Cross", "check", "tree", "", "cross ", "torus2", "x" * 40):
+        check(kinds(f'$$SP,"{bad}",20,20$$') == ["ERROR"] and kinds(f'$$SP,"{bad}"$$') == ["ERROR"],
+              f"SP: unknown name {bad[:12]!r} is an error")
     e = entry('$$VAL,"clock"$$')
     check((e.kind, e.text) == ("VALUE", "clock"), "VAL: name")
     e = entry('$$BAR,"vol",250$$')
@@ -427,12 +900,12 @@ def main():
           "layout: width below 8 counts as 8, cells whole")
     L = layout('x$$BT,"a","x"$$', 4)
     check(L.rows[1][1:3] == (0, 18) and L.rows[1][3] == 24, "layout: an over-wide button sits at x 0 and overflows")
-    L = layout('$$VAL,"time"$$$$BAR,"v",100$$$$SP,"s",30,40$$$$LIST,"l",3$$$$NOPE$$', 300)
+    L = layout('$$VAL,"time"$$$$BAR,"v",100$$$$SP,"cross",30,40$$$$LIST,"l",3$$$$NOPE$$', 300)
     check(L.rows[0] == ("VALUE", 0, 0, 32, 16) and L.rows[1] == ("BAR", 32, 0, 100, 16)
           and L.rows[2] == ("SPRITE", 140, 0, 30, 40), "layout: VAL, BAR and SP boxes")
     check(L.rows[3] == ("LIST", 0, 40, 300, 54) and L.rows[4][2] == 94, "layout: LIST is full width, rows*18 high, on its own line")
     check(L.rows[4][0] == "ERROR" and L.rows[4][3] > 0 and L.rows[4][4] == 16, "layout: ERROR is text sized")
-    check(layout('$$SP,"s"$$', 80).rows[0][3:] == (24, 24), "layout: SP default 24x24")
+    check(layout('$$SP,"torus"$$', 80).rows[0][3:] == (24, 24), "layout: SP default 24x24")
     tr = '$$TR,"T"$$\n$$BT,"a","x"$$'
     L = layout(tr, 200)
     check(L.rows[0] == ("TREE", 0, 0, 40, 18) and L.rows[2][1:3] == (0, 36), "layout: tree header on its own line")
@@ -451,10 +924,13 @@ def main():
     L = layout(cb, 200, "tog:0", "hit:2:2")
     check(L.ops == [["0", "1"], ["0"]], "toggle: a checkbox flips, no new layout; it is hit")
     check(layout("abc", 80, "tog:0").ops[0] == ["0", "0"], "toggle: text does nothing")
-    check(layout('x$$SP,"s",9,9$$$$TR,"T"$$$$SP,"s",50,60$$', 100, "tog:1").rows[3][3:] == (50, 60),
+    check(layout('x$$SP,"files",9,9$$$$TR,"T"$$$$SP,"audio",50,60$$', 100, "tog:1").rows[3][3:] == (50, 60),
           "layout: a sprite in a collapsed tree keeps its size")
     L = layout('a $$LK,"l","x"$$', 80)
     check(hit('a $$LK,"l","x"$$', 80, 20, 5) == 1 and L.rows[1][1] == 16, "hit: a link")
+    test_justify()
+    test_justified_layout()
+    test_surface()
     rc, out, err = fuzz(20000)
     check(rc == 0 and out.startswith("FUZZ 20006"), f"fuzz: 20000 random/mutated documents + 6 limit cases, OOM injection, "
           f"no sanitizer report, no leak, layout and hit invariants at 18 widths (exit {rc} {out} {err})")

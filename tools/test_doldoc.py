@@ -9,8 +9,8 @@ as a list of entries, its source is generated from it, and the screenshot of
 the real window must equal the model pixel for pixel.
 
 Checks: `doc open` and Enter on the document in the file browser show the
-same picture (text, a button, a link, a checkbox, a sprite placeholder, an
-error entry, a text wider than the window, a tree, colour tags); a missing
+same picture (text, a button, a link, a checkbox and a tree with their
+sprites, a sprite, an error entry, a text wider than the window, a tree, colour tags); a missing
 file gives a clear message and no window; a binary file does not crash and
 shows sanitised text and an error marker; a click on a checkbox toggles it;
 a click on a tree folds it and unfolds it; `open:OTHER.DD` loads that document
@@ -20,7 +20,12 @@ prints one console line; the keys and the wheel (three lines a notch, as QEMU's
 tablet sends it) scroll a long document and stop at both ends, a short one does
 not scroll, a window without a wheel handler ignores the wheel; after scrolling
 and after dragging the grip a click hits the entry now under the pointer and the
-old place hits nothing; closing the window gives its memory back. Non-zero exit status on failure.
+old place hits nothing; closing the window gives its memory back. The five
+sprites (in several sizes, scrolled half off the window, at the default size)
+and a justified document (colour changes inside a word, a button and a link
+ending paragraphs, a text wider than the window left alone, then reflowed by
+the grip to 30 columns) are compared with the model pixel for pixel; so are
+the sprite marks of checkboxes and trees. Non-zero exit status on failure.
 """
 import os
 import re
@@ -66,19 +71,32 @@ def compare(got, want, label):
 
 # ---- the model: a document, its layout, its picture ------------------------------------------
 
+SPRITE_IDS = {"cross": 1, "torus": 2, "terminal": 7, "files": 8, "audio": 9}
+CHECK_ON, CHECK_OFF, TREE_OPEN, TREE_SHUT = 3, 4, 5, 6
+
+
 class E:
     def __init__(self, kind, text="", fg=DEF, action="", checked=False, w=0, h=0):
         self.kind, self.text, self.fg, self.action, self.checked = kind, text, fg, action, checked
         self.collapsed = False
         self.x = self.y = 0
         self.w, self.h = w, h
+        self.pieces = []             # justified text: (offset, length, x, y)
+
+
+class Entries(list):
+    justify = False                  # JU,1 was the last JU tag
 
 
 class Doc:
     """Builds the source and the entries together."""
 
     def __init__(self):
-        self.src, self.e, self.fg = "", [], DEF
+        self.src, self.e, self.fg = "", Entries(), DEF
+
+    def ju(self, on):
+        self.src += f"$$JU,{int(on)}$$"
+        self.e.justify = bool(on)
 
     def color(self, name):
         self.src += f"$${name}$$"
@@ -108,17 +126,109 @@ class Doc:
         self.src += f'$$TR,"{title}"$$'
         self.e.append(E("TREE", title, self.fg))
 
-    def sp(self, name, w, h):
-        self.src += f'$$SP,"{name}",{w},{h}$$'
-        self.e.append(E("SPRITE", name, self.fg, w=w, h=h))
+    def sp(self, name, w=None, h=None):
+        self.src += f'$$SP,"{name}"' + ("" if w is None else f",{w}" + ("" if h is None else f",{h}")) + "$$"
+        self.e.append(E("SPRITE", name, self.fg, w=24 if w is None else w, h=24 if h is None else h))
 
     def bad(self, name):
         self.src += f"$${name}$$"
         self.e.append(E("ERROR", f"[bad tag: {name}]", ERRC))
 
 
+def demerit(spare, width, last):
+    """The lab's Knuth-Plass demerits, integer (include/doldoc.h, dd_justify)."""
+    if spare < 0:
+        return 100000
+    if last:
+        return 10
+    ratio = spare * 100 // width
+    return (1 + ratio ** 3 // 10000) ** 2
+
+
+def justify(ws, width, space):
+    """Line ends (one past the last word of each line) of the cheapest setting; of equal costs the shortest last line."""
+    n = len(ws)
+    cum = [0]
+    for w in ws:
+        cum.append(cum[-1] + w)
+    cost, frm = [0] + [None] * n, [0] * (n + 1)
+    for j in range(1, n + 1):
+        for i in range(j - 1, -1, -1):
+            nat = cum[j] - cum[i] + (j - 1 - i) * space
+            if nat > width and i + 1 < j:
+                break
+            c = cost[i] + demerit(width - nat, width, j == n)
+            if cost[j] is None or c < cost[j]:
+                cost[j], frm[j] = c, i
+    ends, j = [], n
+    while j > 0:
+        ends.append(j)
+        j = frm[j]
+    return ends[::-1]
+
+
+def set_paragraph(entries, i, st, width):
+    """A justified paragraph from entry i (rules in include/doldoc.h, dd_layout). Returns the index after it, or None
+    if it is wrapped as usual (then also the index after it in st['end'])."""
+    j = i
+    while j < len(entries) and entries[j].kind == "TEXT":
+        j += 1
+    st["end"] = j
+    words, glue = [], False
+    for k in range(i, j):
+        t, pos = entries[k].text, 0
+        while pos < len(t):
+            if t[pos] == " ":
+                pos, glue = pos + 1, False
+                continue
+            run = 0
+            while pos + run < len(t) and t[pos + run] != " ":
+                run += 1
+            if glue and pos == 0:
+                words[-1].append((k, pos, run))
+            else:
+                words.append([(k, pos, run)])
+            pos += run
+            glue = pos == len(t)
+    ws = [sum(r for _, _, r in w) * CW for w in words]
+    if not words or len(words) > 512 or max(ws) > width:
+        return None
+    ends = justify(ws, width, CW)
+    for e in entries[i:j]:
+        e.pieces = []
+    a, x = 0, 0
+    for ln, b in enumerate(ends):
+        gaps = b - a - 1
+        spare = width - (sum(ws[a:b]) + gaps * CW)
+        q = r = 0
+        if ln + 1 < len(ends) and gaps and spare > 0:
+            q, r = spare // gaps, spare % gaps
+        x = 0
+        for w in range(a, b):
+            for (k, off, run) in words[w]:
+                entries[k].pieces.append((off, run, x, st["y"] + ln * LINE))
+                x += run * CW
+            if w + 1 < b:
+                x += CW + q + (1 if w - a < r else 0)
+        a = b
+    for e in entries[i:j]:
+        if e.pieces:
+            e.x = min(p[2] for p in e.pieces)
+            e.y = e.pieces[0][3]
+            e.w = max(p[2] + p[1] * CW for p in e.pieces) - e.x
+            e.h = max(p[3] + 16 for p in e.pieces) - e.y
+        else:
+            e.x, e.y, e.w, e.h = 0, st["y"], 0, 0
+    last = [(k, off, run) for w in words for (k, off, run) in w][-1]
+    trailing = len(entries[last[0]].text) - (last[1] + last[2]) + sum(len(entries[k].text) for k in range(last[0] + 1, j))
+    st["y"] += (len(ends) - 1) * LINE
+    st["x"], st["lh"], st["used"] = x + trailing * CW, LINE, True
+    return j
+
+
 def layout(entries, width):
     """dd_layout from the rules in include/doldoc.h."""
+    justify_on = getattr(entries, "justify", False)
     width = max(width, 8)
     st = {"x": 0, "y": 0, "lh": LINE, "used": False}
 
@@ -127,7 +237,13 @@ def layout(entries, width):
         st["x"], st["lh"], st["used"] = 0, LINE, False
 
     folded = False
+    plain_until = 0
     for e in entries:
+        e.pieces = []
+    i = 0
+    while i < len(entries):
+        e = entries[i]
+        i += 1
         if e.kind == "TREE":
             folded = e.collapsed
         elif folded:
@@ -135,6 +251,12 @@ def layout(entries, width):
             if e.kind != "SPRITE":
                 e.w = e.h = 0
             continue
+        if e.kind == "TEXT" and justify_on and not st["used"] and i - 1 >= plain_until:
+            nxt = set_paragraph(entries, i - 1, st, width)
+            if nxt is not None:
+                i = nxt
+                continue
+            plain_until = st["end"]
         if e.kind == "NEWLINE":
             e.x, e.y, e.w, e.h = min(st["x"], width), st["y"], 0, 16
             brk()
@@ -192,6 +314,121 @@ def string(img, x, y, t, color):
         glyph(img, x + i * CW, y, ch, color)
 
 
+class Pen:
+    """The sprite model: the box (x, y, w, h) on img, everything cut to the box and the image, as dd_sprite's view does."""
+
+    def __init__(self, img, x, y, w, h, fg):
+        self.img, self.x, self.y, self.W, self.H, self.fg = img, x, y, w, h, fg
+
+    def put(self, px, py, c):
+        if 0 <= px < self.W and 0 <= py < self.H:
+            gx, gy = self.x + px, self.y + py
+            if 0 <= gx < self.img.shape[1] and 0 <= gy < self.img.shape[0]:
+                self.img[gy, gx] = ti.rgb(c)
+
+    def fill(self, x, y, w, h, c):
+        for yy in range(y, y + h):
+            for xx in range(x, x + w):
+                self.put(xx, yy, c)
+
+    def line(self, x0, y0, x1, y1, c):
+        """One pixel per step of the longer side, the shorter side rounded half up (include/surface.h, surf_line)."""
+        dx, dy = abs(x1 - x0), abs(y1 - y0)
+        sx, sy = (1 if x1 >= x0 else -1), (1 if y1 >= y0 else -1)
+        if dx >= dy:
+            for k in range(dx + 1):
+                self.put(x0 + sx * k, y0 + sy * ((2 * dy * k + dx) // (2 * dx) if dx else 0), c)
+        else:
+            for k in range(dy + 1):
+                self.put(x0 + sx * ((2 * dx * k + dy) // (2 * dy)), y0 + sy * k, c)
+
+    def outline(self, x, y, w, h, c):
+        self.fill(x, y, w, 1, c)
+        self.fill(x, y + h - 1, w, 1, c)
+        self.fill(x, y, 1, h, c)
+        self.fill(x + w - 1, y, 1, h, c)
+
+    def curve(self, p0, p1, p2, p3, c, steps=16):
+        """Cubic Bezier by de Casteljau in Q16.16, `steps` segments."""
+        def lerp(a, b, t):
+            return ((65536 - t) * a[0] + t * b[0]) >> 16, ((65536 - t) * a[1] + t * b[1]) >> 16
+        a, b, d, e = ((v[0] * 65536, v[1] * 65536) for v in (p0, p1, p2, p3))
+        px, py = p0
+        for i in range(1, steps + 1):
+            t = i * (65536 // steps)
+            q0, q1, q2 = lerp(a, b, t), lerp(b, d, t), lerp(d, e, t)
+            r = lerp(lerp(q0, q1, t), lerp(q1, q2, t), t)
+            sx, sy = r[0] >> 16, r[1] >> 16
+            self.line(px, py, sx, sy, c)
+            px, py = sx, sy
+
+
+YELLOW, WHITE_, NODE, SCREEN, PHOSPHOR = 0xFFFF55, 0xFFFFFF, 0x2AA6C8, 0x030D1A, 0x38BDF8
+
+
+def sprite(img, sid, x, y, w, h, fg):
+    """dd_sprite, from the shapes described in src/dd_sprite.c."""
+    if sid < 1 or sid > 9 or w < 1 or h < 1:
+        return
+    p = Pen(img, x, y, min(w, 4096), min(h, 4096), fg)
+    W, H = p.W, p.H
+    if sid == 1:                                                   # cross: halo, beam, crossbar, star
+        cx, hy, r = W // 2, H // 2 - H // 6, W // 4
+        ring = [(10, 0), (7, 7), (0, 10), (-7, 7), (-10, 0), (-7, -7), (0, -10), (7, -7)]
+
+        def pt(a):
+            return (cx + (-(r * -a[0] // 10) if a[0] < 0 else r * a[0] // 10),
+                    hy + (-(r * -a[1] // 10) if a[1] < 0 else r * a[1] // 10))
+        if r >= 2:
+            for k in range(8):
+                (x0, y0), (x1, y1) = pt(ring[k]), pt(ring[(k + 1) & 7])
+                p.line(x0, y0, x1, y1, YELLOW)
+        p.fill(cx - 2, 2, 4, H - 4, fg)
+        p.fill(3, H // 3, W - 6, 4, fg)
+        p.fill(cx, H // 3 + 1, 1, 1, WHITE_)
+    elif sid == 2:                                                 # torus: two arcs and a node
+        cx, cy = W // 2, H // 2
+        p.curve((2, cy), (4, 2), (W - 4, 2), (W - 2, cy), fg)
+        p.curve((W - 2, cy), (W - 4, H - 2), (4, H - 2), (2, cy), fg)
+        p.fill(cx - 1, cy - 2, 3, 5, NODE)
+        p.fill(cx - 2, cy - 1, 5, 3, NODE)
+    elif sid in (3, 4):                                            # checkbox
+        p.outline(0, 0, W, H, fg)
+        if sid == 3:
+            for d in range(2):
+                p.line(3 + d, H // 2, W // 2 - 1 + d, H - 5, fg)
+                p.line(W // 2 - 1 + d, H - 5, W - 4 + d, 4, fg)
+    elif sid in (5, 6):                                            # tree mark
+        p.outline(1, 2, W - 2, H - 4, fg)
+        p.line(3, H // 2, W - 4, H // 2, fg)
+        if sid == 6:
+            p.line(W // 2, 4, W // 2, H - 5, fg)
+    elif sid == 7:                                                 # terminal
+        mw, mh = W - 4, H - 4
+        sw, sh = mw - 6, max(mh - 7, 0)
+        my = 5 + sh // 2
+        p.outline(2, 2, mw, mh, fg)
+        p.fill(5, 5, sw, sh, SCREEN)
+        p.line(8, my - 2, 12, my, PHOSPHOR)
+        p.line(12, my, 8, my + 2, PHOSPHOR)
+        p.line(15, my + 2, 20, my + 2, PHOSPHOR)
+        p.fill(W // 2 - 3, H - 4, 6, 2, fg)
+    elif sid == 8:                                                 # files
+        p.fill(2, 3, W // 3, 3, fg)
+        p.outline(2, 5, W - 4, H - 9, fg)
+        for k in range(3):
+            p.line(5, 9 + 3 * k, W - 6, 9 + 3 * k, fg)
+    elif sid == 9:                                                 # audio
+        bx, by, bw, bh = 3, H // 4, W // 3, H // 2
+        cw = W - 4 - (bx + bw)
+        up = by - 2 if by > 2 else 0
+        down = H - 2 - (by + bh) if H - 2 > by + bh else 0
+        p.fill(bx, by, bw, bh, fg)
+        for c in range(cw):
+            top, bot = by - up * c // cw, by + bh + down * c // cw
+            p.fill(bx + bw + c, top, 1, bot - top, fg)
+
+
 def paint(entries, img, scroll):
     folded = False
     for e in entries:
@@ -202,7 +439,10 @@ def paint(entries, img, scroll):
         x, y = e.x, e.y - scroll
         if e.kind in ("TEXT", "ERROR"):
             color = ERRC if e.kind == "ERROR" else e.fg
-            if len(e.text) * CW > e.w:                      # a block, broken at w / 8 columns
+            if e.pieces:                                    # justified: each word where it was put
+                for (off, ln, px, py) in e.pieces:
+                    string(img, px, py - scroll, e.text[off:off + ln], color)
+            elif len(e.text) * CW > e.w:                    # a block, broken at w / 8 columns
                 cols = e.w // CW
                 for i, ch in enumerate(e.text):
                     glyph(img, x + (i % cols) * CW, y + (i // cols) * LINE, ch, color)
@@ -219,14 +459,13 @@ def paint(entries, img, scroll):
             string(img, x, y, e.text, e.fg)
             fill(img, x, y + 15, e.w, 1, e.fg)
         elif e.kind == "CHECK":
-            string(img, x, y, ("[X] " if e.checked else "[ ] ") + e.text, e.fg)
+            sprite(img, CHECK_ON if e.checked else CHECK_OFF, x + 4, y + 1, 16, 16, e.fg)
+            string(img, x + 32, y, e.text, e.fg)
         elif e.kind == "TREE":
-            string(img, x, y, ("[+] " if e.collapsed else "[-] ") + e.text, e.fg)
+            sprite(img, TREE_SHUT if e.collapsed else TREE_OPEN, x + 4, y + 1, 16, 16, e.fg)
+            string(img, x + 32, y, e.text, e.fg)
         elif e.kind == "SPRITE":
-            fill(img, x, y, e.w, 1, e.fg)
-            fill(img, x, y + e.h - 1, e.w, 1, e.fg)
-            fill(img, x, y, 1, e.h, e.fg)
-            fill(img, x + e.w - 1, y, 1, e.h, e.fg)
+            sprite(img, SPRITE_IDS[e.text], x, y, e.w, e.h, e.fg)
 
 
 def picture(entries, scroll, status, cols=COLS, rows=ROWS):
@@ -252,7 +491,7 @@ def doc1():
     d.nl()
     d.cb("Option one", 1, True)
     d.nl()
-    d.sp("box", 40, 20)
+    d.sp("cross", 40, 20)
     d.text(" after the sprite")
     d.nl()
     d.bad("ZZZ")
@@ -307,6 +546,70 @@ def bindoc():
     d.text("data?end")
     d.e.append(E("ERROR", "[unterminated tag]", ERRC))
     return d, raw
+
+
+def spritedoc():
+    """All five sprites, in several sizes, at the default size, tiny, and the sprite marks of checkboxes and a tree."""
+    d = Doc()
+    d.text("Sprites")
+    d.nl()
+    d.sp("cross", 32, 32)
+    d.sp("torus", 32, 32)
+    d.sp("terminal", 40, 32)
+    d.sp("files", 32, 32)
+    d.sp("audio", 32, 32)
+    d.nl()
+    d.sp("cross")
+    d.sp("torus", 48, 24)
+    d.sp("terminal")
+    d.sp("files", 16, 24)
+    d.sp("audio", 64, 40)
+    d.nl()
+    d.sp("cross", 12, 12)
+    d.sp("torus", 9, 7)
+    d.sp("files", 1, 1)
+    d.sp("audio", 5, 30)
+    d.sp("terminal", 100, 60)
+    d.nl()
+    d.cb("on", 1, True)
+    d.cb("off", 2, False)
+    d.nl()
+    d.tr("open tree")
+    d.nl()
+    d.text("inside")
+    for i in range(30):                                        # long enough to scroll
+        d.nl()
+        d.text(f"pad {i}")
+    return d
+
+
+def justdoc():
+    """Justified paragraphs: colour changes (one inside a word), a button and a link ending paragraphs, a word wider than the window."""
+    d = Doc()
+    d.ju(True)
+    d.text("The quick brown fox jumps over the lazy dog while the sprit")
+    d.color("RED")
+    d.text("es and the paragraphs ")
+    d.color("MAGENTA")
+    d.text("are set by the lab's line breaker, so the lines run to the margin and the spare pixels are shared out among the first gaps. ")
+    d.color("RED")
+    d.text("The last line of a paragraph stays on the left.")
+    d.nl()
+    d.text("Second paragraph, shorter than a line.")
+    d.nl()
+    d.nl()
+    d.text("A button ends the paragraph ")
+    d.bt("Go", "x")
+    d.text(" and this text, which starts after it, is wrapped as before without being stretched to the margin at all.")
+    d.nl()
+    d.text("Three words ")
+    d.lk("link", "y")
+    d.text(" more words after the link on the same line and then some more to wrap around the window edge.")
+    d.nl()
+    d.text("aa bb " + "w" * 100 + " cc dd ee ff gg hh ii jj kk ll mm nn oo pp qq rr ss tt uu vv ww xx yy zz")
+    d.nl()
+    d.text("One two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen")
+    return d
 
 
 def clickdoc():
@@ -370,7 +673,8 @@ def main():
     files = {"DOC1.DD": d1.src.encode(), "OTHER.DD": o1.src.encode(), "LONG.DD": lg.src.encode(),
              "BIN.DD": braw, "X.DD": b"Not to be loaded.\n",
              "BIG.DD": b"a" * (256 * 1024 + 1), "CLICK.DD": clickdoc().src.encode(),
-             "REFLOW.DD": reflowdoc().src.encode()}
+             "REFLOW.DD": reflowdoc().src.encode(), "SPRITES.DD": spritedoc().src.encode(),
+             "JUST.DD": justdoc().src.encode()}
     for name, data in files.items():
         check(redsea_injector.inject_bytes(disk, data, name), f"{name} ({len(data)} bytes) put on the disk")
 
@@ -689,6 +993,31 @@ def main():
         cbe.checked = True
         screen([con, docwin(wid, "REFLOW.DD", rf.e, 0, "/REFLOW.DD", 30, ROWS)], wid,
                "after resizing, a click on the checkbox's new place toggles it")
+        vm.send(f"window close {wid}", 1)
+
+        # sprites: the five, in several sizes, then scrolled half off the window
+        sd = spritedoc()
+        m = vm.send("doc open /SPRITES.DD", 2)
+        wid = int(re.search(r"\[DOC\] window (\d+)", vm.since(m)).group(1))
+        screen([con, docwin(wid, "SPRITES.DD", sd.e, 0, "/SPRITES.DD")], wid,
+               "sprites: cross, torus, terminal, files, audio at several sizes and the default, tiny ones, checkbox and tree marks")
+        vm.tap("down")
+        vm.tap("down")
+        screen([con, docwin(wid, "SPRITES.DD", sd.e, 2 * LINE, "/SPRITES.DD")], wid,
+               "sprites scrolled two lines: cut at the top of the window")
+        vm.send(f"window close {wid}", 1)
+
+        # justified text: paragraphs, then reflowed by the grip
+        jd = justdoc()
+        m = vm.send("doc open /JUST.DD", 2)
+        wid = int(re.search(r"\[DOC\] window (\d+)", vm.since(m)).group(1))
+        screen([con, docwin(wid, "JUST.DD", jd.e, 0, "/JUST.DD")], wid,
+               "justified text: lines to the margin, spare pixels to the first gaps, last lines left, button and link end paragraphs")
+        wp = windows(vm)[wid]
+        gx, gy = wp[0] + tw.B + COLS * 8 + tw.B - 6, wp[1] + tw.B + tw.T + ROWS * 16 + tw.B - 6
+        s.drag(gx, gy, gx - 336, gy)
+        screen([con, docwin(wid, "JUST.DD", jd.e, 0, "/JUST.DD", 30, ROWS)], wid,
+               "justified text reflowed by the grip to 30 columns")
         vm.send(f"window close {wid}", 1)
 
         # a binary file: no crash, sanitised text and an error marker; the console still answers

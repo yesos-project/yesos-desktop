@@ -55,6 +55,7 @@ static U0 entry_init(DdEntry* e, DdKind kind, U32 fg, U32 bg) {
     e->checked = FALSE;
     e->collapsed = FALSE;
     e->x = e->y = e->w = e->h = 0;
+    e->seg0 = e->segn = 0;
 }
 
 // Only printable ASCII reaches the document; a tab is a space, a carriage
@@ -171,6 +172,16 @@ static const ColorTag colors[] = {
     {"GOLD", DD_C_GOLD}, {"EMERALD", DD_C_EMERALD},
 };
 
+// The names SP knows, as the lab spells them, and the sprite each draws.
+static U32 sprite_id(const char* name) {
+    if (StrCmp(name, "cross") == 0)    return DD_SP_CROSS;
+    if (StrCmp(name, "torus") == 0)    return DD_SP_TORUS;
+    if (StrCmp(name, "terminal") == 0) return DD_SP_TERMINAL;
+    if (StrCmp(name, "files") == 0)    return DD_SP_FILES;
+    if (StrCmp(name, "audio") == 0)    return DD_SP_AUDIO;
+    return DD_SP_NONE;
+}
+
 // Handles one tag (t, len, no $$). FALSE: the tag is malformed.
 static Bool do_tag(Parser* p, const char* t, size_t len) {
     char name[DD_NAME_MAX];
@@ -235,8 +246,10 @@ static Bool do_tag(Parser* p, const char* t, size_t len) {
             if (!at_end(&c) && (!comma(&c) || !num_arg(&c, &n2, DD_SP_MAX) || n2 < 1)) return FALSE;
             if (!at_end(&c)) return FALSE;
         }
+        U32 id = sprite_id(s1);
+        if (!id) return FALSE;
         e = add(p, DD_SPRITE, p->fg, 0);
-        if (e) { set_text(e, s1); e->w = n1; e->h = n2; }
+        if (e) { set_text(e, s1); e->num = (I32)id; e->w = n1; e->h = n2; }
         return TRUE;
     }
     if (StrCmp(name, "APP") == 0) {
@@ -288,6 +301,8 @@ Dd* dd_parse(const char* src, size_t len) {
     d->title[0] = 0;
     d->sprite = 0;
     d->height = 0;
+    d->segs = NULL;
+    d->nsegs = d->capsegs = 0;
 
     Parser* p = (Parser*)Malloc(sizeof(Parser));
     if (!p) { Free(d); return NULL; }
@@ -322,5 +337,6 @@ Dd* dd_parse(const char* src, size_t len) {
 U0 dd_free(Dd* d) {
     if (!d) return;
     if (d->e) Free(d->e);
+    if (d->segs) Free(d->segs);
     Free(d);
 }

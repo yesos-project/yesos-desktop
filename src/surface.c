@@ -7,13 +7,17 @@
 #include "font.h"
 #include "yesmath.h"
 
-// Clip (x, y, w, h) to the surface; FALSE if nothing is left.
+// Clip (x, y, w, h) to the surface; FALSE if nothing is left. 64-bit inside,
+// so a huge position or size cannot wrap around.
 static Bool clip(const Surface* s, I32* x, I32* y, I32* w, I32* h) {
-    if (*x < 0) { *w += *x; *x = 0; }
-    if (*y < 0) { *h += *y; *y = 0; }
-    if (*x + *w > s->w) *w = s->w - *x;
-    if (*y + *h > s->h) *h = s->h - *y;
-    return *w > 0 && *h > 0;
+    I64 x0 = *x, y0 = *y, x1 = x0 + *w, y1 = y0 + *h;
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > s->w) x1 = s->w;
+    if (y1 > s->h) y1 = s->h;
+    if (x1 <= x0 || y1 <= y0) return FALSE;
+    *x = (I32)x0; *y = (I32)y0; *w = (I32)(x1 - x0); *h = (I32)(y1 - y0);
+    return TRUE;
 }
 
 static U0 damaged(Surface* s, I32 x, I32 y, I32 w, I32 h) {
@@ -92,4 +96,46 @@ U0 surf_blit(Surface* dst, I32 x, I32 y, const Surface* src) {
                   src->px + (U64)(cy - y + r) * src->pitch + (cx - x), (U64)cw * 4);
     }
     damaged(dst, cx, cy, cw, ch);
+}
+
+// floor and remainder of (2 * minor * k + major) / (2 * major), for k up to 2^32
+// and both sides up to 2^32, without leaving 64 bits.
+static U0 line_start(I64 minor, I64 major, I64 k, I64* q, I64* r) {
+    I64 a = 2 * minor, d = 2 * major;
+    I64 t = a * (k >> 16);                         // < 2^33 * 2^16
+    I64 low = (t % d) * 65536 + a * (k & 0xFFFF) + major;   // < 2^50
+    *q = (t / d) * 65536 + low / d;
+    *r = low % d;
+}
+
+U0 surf_line(Surface* s, I32 x0, I32 y0, I32 x1, I32 y1, U32 rgb) {
+    if (!s || !s->px || s->w <= 0 || s->h <= 0) return;
+    I64 dx = x1 > x0 ? (I64)x1 - x0 : (I64)x0 - x1, dy = y1 > y0 ? (I64)y1 - y0 : (I64)y0 - y1;
+    Bool xm = dx >= dy;                            // step along x, or along y when that is longer
+    I64 a0 = xm ? x0 : y0, b0 = xm ? y0 : x0;      // start along and across
+    I64 sa = (xm ? x1 >= x0 : y1 >= y0) ? 1 : -1;
+    I64 sb = (xm ? y1 >= y0 : x1 >= x0) ? 1 : -1;
+    I64 la = xm ? dx : dy, lb = xm ? dy : dx;      // length along and across
+    I64 amax = xm ? s->w : s->h, bmax = xm ? s->h : s->w;
+    I64 k0 = sa > 0 ? -a0 : a0 - (amax - 1), k1 = sa > 0 ? amax - 1 - a0 : a0;   // steps with a on the surface
+    if (k0 < 0) k0 = 0;
+    if (k1 > la) k1 = la;
+    if (k0 > k1) return;
+    I64 q = 0, r = 0;
+    if (la > 0) line_start(lb, la, k0, &q, &r);
+    I64 minx = s->w, miny = s->h, maxx = -1, maxy = -1;
+    for (I64 k = k0; k <= k1; k++) {
+        I64 a = a0 + sa * k, b = b0 + sb * q;
+        if (b >= 0 && b < bmax) {
+            I64 px = xm ? a : b, py = xm ? b : a;
+            s->px[(U64)py * s->pitch + (U64)px] = rgb;
+            if (px < minx) minx = px;
+            if (px > maxx) maxx = px;
+            if (py < miny) miny = py;
+            if (py > maxy) maxy = py;
+        }
+        r += 2 * lb;
+        if (r >= 2 * la) { r -= 2 * la; q++; }
+    }
+    if (maxx >= 0) damaged(s, (I32)minx, (I32)miny, (I32)(maxx - minx + 1), (I32)(maxy - miny + 1));
 }
