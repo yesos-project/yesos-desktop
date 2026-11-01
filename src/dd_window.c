@@ -13,11 +13,19 @@
 #include "shell.h"
 #include "vfs.h"
 #include "font.h"
+#include "timer.h"
 
 #define DD_STATUS_BG    0xD8D4C8
 #define DD_STATUS_TEXT  0x404040
 #define DD_LINE_STEP    18             // one Up or Down: a text line
 #define DD_WHEEL_STEP   (3 * DD_LINE_STEP)   // one wheel notch: three lines
+
+#define DD_POLL_MS      100            // 10 Hz
+#define DD_LIST_ROW_H   18
+
+U64 dd_repaints;
+static U32 s_bound;                    // document windows with at least one live element
+static U64 s_next_poll;                // uptime (ms) of the next poll
 
 typedef struct {
     Dd*   d;
@@ -95,6 +103,148 @@ static Dd* load_file(const char* path, char* why, U32 why_max) {
     return d;
 }
 
+// ---- live elements ----------------------------------------------------------------------
+
+static U32 hash_mix(U32 h, U32 v) { return (h ^ v) * 16777619u; }
+
+// The rows a LIST shows, as one number.
+static U32 list_sig(const DdLive* L, I32 rows) {
+    char row[DD_TEXT_MAX + 1];
+    U32 h = 2166136261u;
+    for (I32 r = 0; r < rows; r++) {
+        U32 n = dd_list_row(L, (U32)(L->top + r), row);
+        h = hash_mix(h, n ? 1u : 0u);
+        if (!n) break;
+        for (const char* c = row; *c; c++) h = hash_mix(h, (U32)(U8)*c);
+        h = hash_mix(h, 256u);
+    }
+    return h;
+}
+
+// Reads the service again. TRUE if what the element shows has changed.
+static Bool refresh(const DdEntry* e, DdLive* L) {
+    Bool changed = FALSE;
+    if (!L->item) {                                        // a service that appears later is picked up
+        L->item = svc_find(e->text);
+        if (!L->item) return FALSE;
+        changed = TRUE;
+    }
+    char buf[DD_TEXT_MAX + 1];
+    if (e->kind == DD_LIST) {
+        if (L->sel >= 0 && !dd_list_row(L, (U32)L->sel, buf)) { L->sel = -1; changed = TRUE; }
+        while (L->top > 0 && !dd_list_row(L, (U32)(L->top + e->num - 1), buf)) {   // a shorter list: no empty rows at the end
+            L->top--;
+            changed = TRUE;
+        }
+        U32 sig = list_sig(L, e->num);
+        if (sig != L->sig) { L->sig = sig; changed = TRUE; }
+        return changed;
+    }
+    buf[0] = '\0';
+    if (L->item->value) L->item->value(buf, sizeof(buf));
+    buf[sizeof(buf) - 1] = '\0';
+    if (e->kind == DD_BAR) {
+        I32 level = dd_bar_value(buf);
+        if (level != L->level) { L->level = level; changed = TRUE; }
+        return changed;
+    }
+    U32 cap = e->num > 0 && e->num < DD_TEXT_MAX ? (U32)e->num : DD_TEXT_MAX;
+    buf[cap] = '\0';                                       // a longer value is cut to the box
+    if (StrCmp(buf, L->text) != 0) { copy(L->text, sizeof(L->text), buf); changed = TRUE; }
+    return changed;
+}
+
+// Gives every VAL, BAR and LIST of d its DdLive (out of memory: none, and they paint nothing).
+static U0 bind(Dd* d) {
+    U32 n = 0;
+    for (U32 i = 0; i < d->count; i++)
+        if (d->e[i].kind == DD_VALUE || d->e[i].kind == DD_BAR || d->e[i].kind == DD_LIST) n++;
+    if (!n) return;
+    d->live = (DdLive*)Malloc((size_t)n * sizeof(DdLive));
+    if (!d->live) return;
+    MemSet(d->live, 0, (size_t)n * sizeof(DdLive));
+    for (U32 i = 0; i < d->count; i++) {
+        DdEntry* e = &d->e[i];
+        if (e->kind != DD_VALUE && e->kind != DD_BAR && e->kind != DD_LIST) continue;
+        DdLive* L = &d->live[d->nlive];
+        L->entry = i;
+        L->sel = -1;
+        L->level = -1;
+        L->sig = 0;
+        e->live = ++d->nlive;
+        refresh(e, L);
+    }
+}
+
+// The window takes d in place of the one it has (freed), live elements bound.
+static U0 adopt(DdWin* dw, Dd* d) {
+    if (dw->d && dw->d->nlive) s_bound--;
+    dd_free(dw->d);
+    dw->d = d;
+    bind(d);
+    if (d->nlive) s_bound++;
+}
+
+// Paints one live element again over its visible part and shows just that part.
+static U0 repaint_live(Window* w, DdLive* L) {
+    DdWin* dw = (DdWin*)w->data;
+    const DdEntry* e = &dw->d->e[L->entry];
+    if (e->w <= 0 || e->h <= 0) return;                    // inside a folded tree
+    Surface v = surf_view(&w->content, e->x, e->y - dw->scroll, e->w, e->h);
+    I32 vh = view_h(w);
+    if (!v.px) return;
+    I32 x0 = e->x < 0 ? 0 : e->x, y0 = e->y - dw->scroll < 0 ? 0 : e->y - dw->scroll;
+    if (y0 >= vh) return;
+    if (y0 + v.h > vh) v = surf_view(&w->content, x0, y0, v.w, vh - y0);   // not into the status line
+    dd_paint_at(dw->d, L->entry, &v, x0, y0 + dw->scroll);
+    desktop_show_rect(w, x0, y0, v.w, v.h);
+    dd_repaints++;
+}
+
+static DdLive* first_list(Dd* d) {
+    for (U32 i = 0; i < d->nlive; i++)
+        if (d->e[d->live[i].entry].kind == DD_LIST && d->live[i].item) return &d->live[i];
+    return NULL;
+}
+
+// Selects row `sel` of L (which exists) and keeps it in the rows shown.
+static U0 list_select(Window* w, DdLive* L, I32 sel) {
+    DdWin* dw = (DdWin*)w->data;
+    I32 rows = dw->d->e[L->entry].num;
+    L->sel = sel;
+    if (sel < L->top) L->top = sel;
+    if (sel >= L->top + rows) L->top = sel - rows + 1;
+    L->sig = list_sig(L, rows);
+    repaint_live(w, L);
+}
+
+// Up (-1) or Down (+1) in the first list; selection starts at the first row.
+static Bool list_step(Window* w, I32 dir) {
+    DdWin* dw = (DdWin*)w->data;
+    DdLive* L = first_list(dw->d);
+    if (!L) return FALSE;
+    char row[DD_TEXT_MAX + 1];
+    I32 want = L->sel < 0 ? 0 : L->sel + dir;
+    if (want >= 0 && dd_list_row(L, (U32)want, row) && want != L->sel) list_select(w, L, want);
+    return TRUE;
+}
+
+// Click at document point (x, y) on a list row: selects it. TRUE if a list was hit.
+static Bool list_click(Window* w, I32 x, I32 y) {
+    DdWin* dw = (DdWin*)w->data;
+    for (U32 i = 0; i < dw->d->nlive; i++) {
+        DdLive* L = &dw->d->live[i];
+        const DdEntry* e = &dw->d->e[L->entry];
+        if (e->kind != DD_LIST || !L->item || e->w <= 0 || x < e->x || x >= e->x + e->w || y < e->y || y >= e->y + e->h)
+            continue;
+        I32 row = L->top + (y - e->y) / DD_LIST_ROW_H;
+        char text[DD_TEXT_MAX + 1];
+        if (dd_list_row(L, (U32)row, text) && row != L->sel) list_select(w, L, row);
+        return TRUE;
+    }
+    return FALSE;
+}
+
 // ---- actions ----------------------------------------------------------------------------
 
 static Bool plain_name(const char* n) {
@@ -125,8 +275,7 @@ static U0 open_name(Window* w, const char* name) {
         draw(w);
         return;
     }
-    dd_free(dw->d);
-    dw->d = d;
+    adopt(dw, d);
     dw->scroll = 0;
     dw->msg[0] = '\0';
     copy(dw->label, sizeof(dw->label), path);
@@ -135,9 +284,18 @@ static U0 open_name(Window* w, const char* name) {
     draw(w);
 }
 
+// `open:NAME` loads a document; anything else is a service action, `name` or
+// `name arg`. With no argument of its own it gets the selected row of the
+// document's list (decimal), or "" if there is none.
 static U0 run_action(Window* w, const char* action) {
-    if (has_prefix(action, "open:")) open_name(w, action + 5);
-    else kprintf("[DOC] action not available yet: %s\n", action);
+    if (has_prefix(action, "open:")) { open_name(w, action + 5); return; }
+    char name[DD_ACTION_MAX], arg[DD_ACTION_MAX];
+    if (dd_split_action(action, name, sizeof(name), arg, sizeof(arg))) {
+        DdLive* L = first_list(((DdWin*)w->data)->d);
+        if (!arg[0] && L && L->sel >= 0) ksnprintf(arg, sizeof(arg), "%u", (U64)L->sel);
+        if (svc_act(name, arg)) return;
+    }
+    kprintf("[DOC] action not available yet: %s\n", action);
 }
 
 // ---- window program ---------------------------------------------------------------------
@@ -148,6 +306,7 @@ static U0 doc_click(Window* w, I32 x, I32 y, Bool dbl) {
     (U0)dbl;
     DdWin* dw = (DdWin*)w->data;
     if (y < 0 || y >= view_h(w)) return;
+    if (list_click(w, x, y + dw->scroll)) return;
     DdEntry* e = dd_hit(dw->d, x, y + dw->scroll);
     if (!e) return;
     if (e->kind == DD_BUTTON || e->kind == DD_LINK) {
@@ -192,8 +351,20 @@ static Bool doc_key(Window* w, U32 key) {
     DdWin* dw = (DdWin*)w->data;
     I32 top = dw->scroll;
     switch (key) {
-    case WKEY_UP:       top -= DD_LINE_STEP; break;
-    case WKEY_DOWN:     top += DD_LINE_STEP; break;
+    case WKEY_UP:       if (list_step(w, -1)) return TRUE; top -= DD_LINE_STEP; break;
+    case WKEY_DOWN:     if (list_step(w, 1)) return TRUE; top += DD_LINE_STEP; break;
+    case WKEY_ENTER: {                                 // the first button's action, on the selected row
+        DdLive* L = first_list(dw->d);
+        if (!L || L->sel < 0) return TRUE;
+        for (U32 i = 0; i < dw->d->count; i++) {
+            if (dw->d->e[i].kind != DD_BUTTON) continue;
+            char action[DD_ACTION_MAX];
+            copy(action, sizeof(action), dw->d->e[i].action);
+            run_action(w, action);
+            break;
+        }
+        return TRUE;
+    }
     case WKEY_PAGEUP:   top -= view_h(w); break;
     case WKEY_PAGEDOWN: top += view_h(w); break;
     case WKEY_HOME:     top = 0; break;
@@ -202,6 +373,24 @@ static Bool doc_key(Window* w, U32 key) {
     }
     scroll_to(w, top);
     return TRUE;
+}
+
+U0 dd_poll(U0) {
+    if (!s_bound) return;                                  // nothing live anywhere: one compare
+    U64 now = timer_get_uptime_ms();
+    if (now < s_next_poll) return;
+    s_next_poll = now + DD_POLL_MS;
+    DesktopState* ds = desktop_state();
+    if (!ds->on) return;
+    for (U32 id = 0; id < ds->next_id; id++) {             // by id each time: nothing is held across a repaint
+        Window* w = desktop_window(id);
+        if (!w || w->minimized || w->on_key != doc_key) continue;
+        DdWin* dw = (DdWin*)w->data;
+        for (U32 i = 0; dw && i < dw->d->nlive; i++) {
+            DdLive* L = &dw->d->live[i];
+            if (refresh(&dw->d->e[L->entry], L)) repaint_live(w, L);
+        }
+    }
 }
 
 static U0 doc_resized(Window* w, const Surface* old) {
@@ -213,6 +402,7 @@ static U0 doc_resized(Window* w, const Surface* old) {
 static U0 doc_close(Window* w) {
     DdWin* dw = (DdWin*)w->data;
     if (!dw) return;
+    if (dw->d && dw->d->nlive) s_bound--;
     dd_free(dw->d);
     Free(dw);
     w->data = NULL;
@@ -228,7 +418,7 @@ static Window* make_window(Dd* d, const char* dir, const char* label, const char
         return NULL;
     }
     MemSet(dw, 0, sizeof(*dw));
-    dw->d = d;
+    adopt(dw, d);
     if (dir) copy(dw->dir, sizeof(dw->dir), dir);
     copy(dw->label, sizeof(dw->label), label);
     w->data = dw;
@@ -281,15 +471,20 @@ static Window* newest_doc(U0) {
 static Bool doc_run(const char* cmd) {
     if (StrCmp(cmd, "doc status") == 0) {
         Window* w = newest_doc();
-        if (!w) { kprintf("doc: no document open\n"); return TRUE; }
-        DdWin* dw = (DdWin*)w->data;
-        kprintf("Doc %u: %s, %u entries, scroll %d, status \"%s\"\n", (U64)w->id, dw->label, (U64)dw->d->count,
-                (I64)dw->scroll, dw->msg);
+        if (!w) kprintf("doc: no document open\n");
+        else {
+            DdWin* dw = (DdWin*)w->data;
+            kprintf("Doc %u: %s, %u entries, scroll %d, status \"%s\"\n", (U64)w->id, dw->label, (U64)dw->d->count,
+                    (I64)dw->scroll, dw->msg);
+        }
+        kprintf("Live: %u bound document(s), %u element repaints, %u pixels composed\n", (U64)s_bound, dd_repaints,
+                desktop_state()->composed_px);
         return TRUE;
     }
     if (StrCmp(cmd, "doc") == 0 || shell_is_prefix("doc ", cmd)) {
         const char* p = cmd[3] ? cmd + 4 : "";
-        if (!has_prefix(p, "open") || (p[4] && p[4] != ' ')) { kprintf("usage: doc open <file.DD> | doc status\n"); return TRUE; }
+        if (has_prefix(p, "set") && (!p[3] || p[3] == ' ')) { svc_doc_set(p + 3); return TRUE; }
+        if (!has_prefix(p, "open") || (p[4] && p[4] != ' ')) { kprintf("usage: doc open <file.DD> | doc status | doc set <name> <value>\n"); return TRUE; }
         p += 4;
         while (*p == ' ') p++;
         if (!*p) { kprintf("usage: doc open <file.DD>\n"); return TRUE; }
@@ -306,7 +501,7 @@ static Bool doc_run(const char* cmd) {
 static U0 doc_help(U0) {
     kprintf("  DolDoc (documents in windows: arrows, PageUp/PageDown, Home/End scroll; Enter on a .DD\n");
     kprintf("         in the file browser opens one)\n");
-    kprintf("    doc open <file.DD>   doc status\n");
+    kprintf("    doc open <file.DD>   doc status   doc set <name> <value>  (shell.<name>, for VAL/BAR/LIST)\n");
 }
 
 static const ShellExtension s_doc_shell = { doc_run, doc_help, NULL, NULL };

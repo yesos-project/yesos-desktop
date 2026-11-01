@@ -4,6 +4,7 @@
 #include "types.h"
 #include "surface.h"
 #include "desktop.h"
+#include "svc.h"
 
 // DolDoc documents: text with $$TAG,args$$ markup, parsed to a list of
 // entries (src/dd_parse.c), laid out by src/dd_layout.c; paint comes later. The source is untrusted: every size is bounded and a bad tag
@@ -14,7 +15,7 @@
 // CB,"label",id[,0|1], TR,"title", SP,"name"[,w[,h]] (name: cross, torus,
 // terminal, files or audio; any other name is an error),
 // APP,"title",sprite (document metadata, no entry),
-// VAL,"name", BAR,"name",width, LIST,"name",rows.
+// VAL,"name"[,chars], BAR,"name",width, LIST,"name",rows.
 
 #define DD_MAX_SOURCE   (256 * 1024)   // bytes of source accepted
 #define DD_MAX_ENTRIES  4096           // entries kept; the last one is DD_ERROR if cut
@@ -23,6 +24,7 @@
 #define DD_TITLE_MAX    32             // APP title, with its NUL
 #define DD_ACTION_MAX   128            // action string, with its NUL
 #define DD_NUM_MAX      2147483647     // largest number in a tag
+#define DD_VAL_DEFAULT  24             // characters a VAL reserves unless its tag says (1..DD_TEXT_MAX)
 
 typedef enum {
     DD_TEXT, DD_NEWLINE, DD_BUTTON, DD_LINK, DD_CHECK, DD_TREE,
@@ -34,13 +36,24 @@ typedef struct {
     char   text[DD_TEXT_MAX + 1];      // text, label, title, name or sprite name
     char   action[DD_ACTION_MAX];      // BT and LK: the action string
     U32    fg, bg;                     // bg 0: transparent
-    I32    num;                        // CB: id; BAR: width; LIST: rows; SP: DD_SP_* id
+    I32    num;                        // CB: id; BAR: width; LIST: rows; SP: DD_SP_* id; VAL: characters
     Bool   checked;                    // CB: initial state
     Bool   collapsed;                  // TR: folded
     I32    x, y, w, h;                 // layout; SP: the size asked for (24 x 24 default)
     U32    seg0, segn;                 // layout: a TEXT in a justified paragraph is segn
                                        // pieces d->segs[seg0..], painted where they say
+    U32    live;                       // VAL, BAR, LIST: 1 + index in d->live once bound (dd_bind), else 0
 } DdEntry;
+
+// What a bound VAL, BAR or LIST shows (src/dd_window.c fills it, dd_paint draws it).
+typedef struct {
+    U32            entry;              // index in d->e
+    const SvcItem* item;               // NULL: no such service (a marker is drawn)
+    char           text[DD_TEXT_MAX + 1];   // VAL: the value shown, cut to e->num bytes
+    I32            level;              // BAR: 0..1000
+    I32            sel, top;           // LIST: selected row (-1: none), first row shown
+    U32            sig;                // LIST: a hash of the rows shown
+} DdLive;
 
 // Sprite ids (SP entries, and the CB and TR marks). 0 and unknown ids draw nothing.
 enum {
@@ -68,6 +81,8 @@ typedef struct {
     I32      height;                   // dd_layout: content height in pixels
     DdSeg*   segs;                     // dd_layout: the pieces of justified text, or NULL
     U32      nsegs, capsegs;           // used, allocated
+    DdLive*  live;                     // dd_bind: one per VAL, BAR and LIST, or NULL
+    U32      nlive;
 } Dd;
 
 // NULL only when out of memory or len > DD_MAX_SOURCE. src need not be
@@ -118,14 +133,32 @@ DdEntry* dd_hit(Dd* d, I32 x, I32 y);
 // again (a tree); FALSE for a checkbox, another kind, or an entry not of d.
 Bool dd_toggle(Dd* d, DdEntry* e);
 
+// The value of a BAR as shown: decimal text read as 0..1000. Anything that
+// is not wholly an optional sign and digits is 0, a negative is 0, over 1000
+// is 1000.
+I32  dd_bar_value(const char* text);
+// Splits an action `name` or `name arg` at the first space: name (up to
+// nmax - 1 characters) and arg (the rest after the spaces, up to amax - 1).
+// FALSE, with both empty, if there is no name (empty, or starts with a space).
+Bool dd_split_action(const char* action, char* name, U32 nmax, char* arg, U32 amax);
+
 // Draws the entries onto s, the document scrolled up by scroll_y pixels (the
 // caller clears s first and runs dd_layout). Kinds: text in its colour; a
 // button with a bevel; a link underlined; a checkbox as "[X] " or "[ ] " and
 // a tree as "[-] " or "[+] " before the text; a sprite as an outline of its
-// size until sprites are drawn; an error in dark red. VAL, BAR and LIST
-// paint nothing yet. Wide TEXT and ERROR break at w / 8 characters as the
+// size until sprites are drawn; an error in dark red. A bound (dd_bind) VAL
+// is its value on paper in its box, a BAR a dark outline with the level
+// filled in the text colour, a LIST its rows from d->live[].top, the
+// selected one white on blue; an unbound service is a dark red
+// `[no service NAME]` cut to the box. Unbound documents paint nothing for them. Wide TEXT and ERROR break at w / 8 characters as the
 // layout made them; wide buttons, links and checkboxes are cut by s.
 U0 dd_paint(Dd* d, Surface* s, I32 scroll_y);
+// Row r of a bound LIST into out (DD_TEXT_MAX + 1 bytes; empty if none): non-zero
+// if the row exists. 0 when the service is missing or has no list.
+U32 dd_list_row(const DdLive* l, U32 r, char* out);
+// Entry i alone, as dd_paint draws it, with the document point (dx, dy) at the
+// surface's top-left (dd_paint is dd_paint_at(d, i, s, 0, scroll_y) for all i).
+U0 dd_paint_at(Dd* d, U32 i, Surface* s, I32 dx, I32 dy);
 
 // Document windows (src/dd_window.c): 72 x 24 characters, resizable, the
 // last row a status line. The window owns the Dd and frees it on close.
@@ -140,6 +173,14 @@ Window* dd_open(const char* path, char* why, U32 why_max);
 // src need not outlive the call. base_dir (NULL: none, so open: is refused)
 // is the folder `open:` names are looked up in.
 Window* dd_open_source(const char* src, size_t len, const char* base_dir, const char* title);
-U0      dd_shell_register(U0);              // doc open <file.DD>, doc status
+U0      dd_shell_register(U0);              // doc open <file.DD>, doc status, doc set <name> <value>
+
+// Live elements (VAL, BAR, LIST): a document window finds each one's service
+// item when it is opened. Called from product_poll: at most every 100 ms it
+// reads the values of the bound windows that are not minimised and repaints
+// (only the element, only the part on screen) what changed. A service that
+// does not exist yet is looked up again at every poll.
+U0 dd_poll(U0);
+extern U64 dd_repaints;                     // element repaints since boot
 
 #endif // DOLDOC_H

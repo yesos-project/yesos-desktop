@@ -259,6 +259,16 @@ U0 desktop_show(Window* w) {
     if (w && w->used) compose(w->x + WIN_BORDER, w->y + WIN_BORDER + WIN_TITLE_H, w->content.w, w->content.h);
 }
 
+U0 desktop_show_rect(Window* w, I32 x, I32 y, I32 rw, I32 rh) {
+    if (!w || !w->used) return;
+    if (x < 0) { rw += x; x = 0; }
+    if (y < 0) { rh += y; y = 0; }
+    if (x + rw > w->content.w) rw = w->content.w - x;
+    if (y + rh > w->content.h) rh = w->content.h - y;
+    if (rw <= 0 || rh <= 0) return;
+    compose(w->x + WIN_BORDER + x, w->y + WIN_BORDER + WIN_TITLE_H + y, rw, rh);
+}
+
 U0 desktop_set_title(Window* w, const char* title) {
     StrNCpy(w->title, title, WIN_TITLE_MAX);
     w->title[WIN_TITLE_MAX - 1] = '\0';

@@ -417,7 +417,87 @@ static int lay_main(int argc, char** argv) {
     return live == 0 ? 0 : 2;
 }
 
+/* svc.c is linked as it is, with shims for the console and the string functions */
+#include <stdarg.h>
+void kprintf(const char* fmt, ...);
+long long ksnprintf(char* buf, size_t max, const char* fmt, ...);
+static void fmt_fix(const char* fmt, char* out) {      /* %u and %d take 64-bit values in the kernel */
+    for (; *fmt; fmt++) {
+        if (*fmt == '%' && (fmt[1] == 'u' || fmt[1] == 'd')) { *out++ = '%'; *out++ = 'l'; *out++ = 'l'; *out++ = fmt[1]; fmt++; }
+        else *out++ = *fmt;
+    }
+    *out = 0;
+}
+void kprintf(const char* fmt, ...) {
+    char f[256]; va_list ap; fmt_fix(fmt, f); va_start(ap, fmt); vprintf(f, ap); va_end(ap);
+}
+long long ksnprintf(char* buf, size_t max, const char* fmt, ...) {
+    char f[256]; va_list ap; fmt_fix(fmt, f); va_start(ap, fmt); int n = vsnprintf(buf, max, f, ap); va_end(ap); return n;
+}
+char*  StrNCpy(char* d, const char* s, size_t n) { return strncpy(d, s, n); }
+size_t StrLen(const char* s) { return strlen(s); }
+
+static char s_arg[64];
+static void act_rec(const char* arg) { snprintf(s_arg, sizeof s_arg, "%s", arg); }
+static void val_one(char* out, U32 max) { snprintf(out, max, "one"); }
+
+static int svc_main(void) {
+    static SvcItem t[40];
+    static char names[40][8];
+    for (int i = 0; i < 40; i++) { snprintf(names[i], 8, "i%d", i); t[i] = (SvcItem){ names[i], val_one, NULL, NULL }; }
+    t[30] = (SvcItem){ "act", NULL, NULL, act_rec };
+    SvcItem bad[2] = { { "a", NULL, NULL, NULL }, { "", NULL, NULL, NULL } };
+    printf("badname %d find_a %d\n", (int)svc_register(bad, 2), svc_find("a") != NULL);
+    printf("empty %d null %d\n", (int)svc_register(t, 0), (int)svc_register(NULL, 3));
+    printf("fill30 %d\n", (int)svc_register(t, 30));
+    printf("three %d find_act %d\n", (int)svc_register(t + 30, 3), svc_find("act") != NULL);
+    printf("two %d find_i31 %d find_i32 %d\n", (int)svc_register(t + 30, 2), svc_find("i31") != NULL, svc_find("i32") != NULL);
+    printf("one_more %d\n", (int)svc_register(t + 32, 1));
+    printf("find_none %d find_null %d\n", svc_find("zz") != NULL, svc_find(NULL) != NULL);
+    printf("act_unknown %d noact %d\n", (int)svc_act("zz", "1"), (int)svc_act("i3", "1"));
+    printf("act %d", (int)svc_act("act", "7")); printf(" arg=[%s]", s_arg);
+    printf(" act_null %d", (int)svc_act("act", NULL)); printf(" arg=[%s]\n", s_arg);
+    for (int i = 0; i < 16; i++) { char c[64]; snprintf(c, sizeof c, "n%d v%d", i, i); svc_doc_set(c); }
+    svc_doc_set("n99 full");
+    svc_doc_set("n3   spaced  out ");
+    char big[128]; memset(big, 'a', 41); big[41] = 0; strcat(big, " v"); svc_doc_set(big);
+    memset(big, 'v', 64); big[64] = 0; char c2[128]; snprintf(c2, sizeof c2, "n1 %s", big); svc_doc_set(c2);
+    svc_doc_set(""); svc_doc_set("   ");
+    svc_doc_set("n4");
+    char v[80];
+    const SvcItem* it = svc_find("shell.n3"); v[0] = 0; if (it) it->value(v, sizeof v);
+    printf("n3=[%s] n1_unchanged=", v);
+    it = svc_find("shell.n1"); v[0] = 0; if (it) it->value(v, sizeof v);
+    printf("[%s] n4=", v);
+    it = svc_find("shell.n4"); v[0] = 0; if (it) it->value(v, 2);
+    printf("[%s] n99=%d\n", v, svc_find("shell.n99") != NULL);
+    it = svc_find("shell.n7"); v[0] = 0; if (it) it->value(v, 2);
+    printf("n7_in_2_bytes=[%s]\n", v);
+    return 0;
+}
+
+/* "pure": one line of stdin per call; "bar<TAB>text" or "act<TAB>text" */
+static int pure_main(void) {
+    char line[1024];
+    while (fgets(line, sizeof line, stdin)) {
+        size_t n = strlen(line);
+        if (n && line[n - 1] == '\n') line[--n] = 0;
+        char* tab = strchr(line, '\t');
+        if (!tab) return 5;
+        *tab++ = 0;
+        if (!strcmp(line, "bar")) printf("%d\n", (int)dd_bar_value(tab));
+        else {
+            char name[16], arg[16];
+            Bool ok = dd_split_action(tab, name, sizeof name, arg, sizeof arg);
+            printf("%d\t%s\t%s\n", (int)ok, name, arg);
+        }
+    }
+    return 0;
+}
+
 int main(int argc, char** argv) {
+    if (argc > 1 && !strcmp(argv[1], "pure")) return pure_main();
+    if (argc > 1 && !strcmp(argv[1], "svc")) return svc_main();
     if (argc > 2 && !strcmp(argv[1], "lay")) return lay_main(argc, argv);
     if (argc > 1 && !strcmp(argv[1], "just")) return just_main();
     if (argc > 1 && !strcmp(argv[1], "line")) return line_main();
@@ -477,7 +557,7 @@ def build(d):
     exe = os.path.join(d, "dd_host")
     subprocess.run(["clang", "-O1", "-g", "-Wall", "-Wextra", "-fno-builtin", "-fsanitize=address,undefined",
                     "-fno-sanitize-recover=all", "-I", os.path.join(CORE, "include"), "-I", os.path.join(ROOT, "include"),
-                    drv] + [os.path.join(ROOT, "src", f) for f in ("dd_parse.c", "dd_layout.c", "dd_justify.c", "dd_sprite.c", "surface.c")] + ["-o", exe], check=True)
+                    drv] + [os.path.join(ROOT, "src", f) for f in ("dd_parse.c", "dd_layout.c", "dd_justify.c", "dd_sprite.c", "surface.c", "svc.c")] + ["-o", exe], check=True)
     return exe
 
 
@@ -532,6 +612,21 @@ def layout(src, width, *ops):
     rows = [(KINDS[int(l[0])],) + tuple(int(v) for v in l[1:]) for l in got if l[0] not in ("H", "HIT", "TOG", "S")]
     segs = [tuple(int(v) for v in l[1:]) for l in got if l[0] == "S"]
     return Lay(int(h[1]), rows, ops_out, segs)
+
+
+def pure(*calls):
+    """dd_bar_value ('bar', text) and dd_split_action ('act', text) one line each; returns the output lines."""
+    r = subprocess.run([EXE, "pure"], input="".join(f"{k}\t{t}\n" for k, t in calls).encode(), capture_output=True)
+    if r.returncode != 0:
+        raise RuntimeError(f"driver exit {r.returncode}: {r.stderr.decode()[:300]}")
+    return r.stdout.decode().split("\n")[:-1]
+
+
+def svc_run():
+    r = subprocess.run([EXE, "svc"], capture_output=True)
+    if r.returncode != 0:
+        raise RuntimeError(f"driver exit {r.returncode}: {r.stderr.decode()[:300]}")
+    return r.stdout.decode()
 
 
 def hit(src, width, x, y, *ops):
@@ -900,10 +995,41 @@ def main():
           "layout: width below 8 counts as 8, cells whole")
     L = layout('x$$BT,"a","x"$$', 4)
     check(L.rows[1][1:3] == (0, 18) and L.rows[1][3] == 24, "layout: an over-wide button sits at x 0 and overflows")
-    L = layout('$$VAL,"time"$$$$BAR,"v",100$$$$SP,"cross",30,40$$$$LIST,"l",3$$$$NOPE$$', 300)
-    check(L.rows[0] == ("VALUE", 0, 0, 32, 16) and L.rows[1] == ("BAR", 32, 0, 100, 16)
-          and L.rows[2] == ("SPRITE", 140, 0, 30, 40), "layout: VAL, BAR and SP boxes")
-    check(L.rows[3] == ("LIST", 0, 40, 300, 54) and L.rows[4][2] == 94, "layout: LIST is full width, rows*18 high, on its own line")
+    L = layout('$$VAL,"time"$$$$BAR,"v",100$$$$SP,"cross",30,40$$$$LIST,"l",3$$$$NOPE$$', 500)
+    check(L.rows[0] == ("VALUE", 0, 0, 192, 16) and L.rows[1] == ("BAR", 192, 0, 100, 16)
+          and L.rows[2] == ("SPRITE", 300, 0, 30, 40), "layout: VAL (24 characters reserved), BAR and SP boxes")
+    check(L.rows[3] == ("LIST", 0, 40, 500, 54) and L.rows[4][2] == 94, "layout: LIST is full width, rows*18 high, on its own line")
+    L = layout('$$VAL,"a",5$$$$VAL,"b",200$$', 2000)
+    check(L.rows[0][3] == 40 and L.rows[1][3] == 200 * 8, "layout: VAL width is its characters")
+    check(entry('$$VAL,"x"$$').num == 24 and entry('$$VAL,"x",7$$').num == 7 and entry('$$VAL,"x",256$$').num == 256,
+          "VAL: 24 characters reserved unless the tag gives them")
+    check(kinds('$$VAL,"x",0$$') == ["ERROR"] and kinds('$$VAL,"x",257$$') == ["ERROR"] and kinds('$$VAL,"x",$$') == ["ERROR"]
+          and kinds('$$VAL,"x",-1$$') == ["ERROR"], "VAL: characters 1..256, anything else is an error marker")
+    L = layout('$$VAL,"x",100$$', 80)
+    check(L.rows[0][1:] == (0, 0, 80, 10 * 18 - 2), "layout: a VAL wider than the window is a block broken at the width")
+    pure_bar = {"0": 0, "1": 1, "500": 500, "1000": 1000, "1001": 1000, "99999999999999999999": 1000,
+                "-1": 0, "-500": 0, "": 0, "abc": 0, "12abc": 0, "1.5": 0, " 7": 0, "7 ": 0, "+": 0, "-": 0, "0007": 7,
+                "+300": 300}
+    got = pure(*[("bar", k) for k in pure_bar])
+    check(got == [str(v) for v in pure_bar.values()], f"BAR value: decimal 0..1000, clamped, non-numeric is 0 ({got})")
+    acts = [("open:A.DD", "1\topen:A.DD\t"), ("audio.pause", "1\taudio.pause\t"), ("pick 7", "1\tpick\t7"),
+            ("pick   7 8", "1\tpick\t7 8"), ("pick ", "1\tpick\t"), ("", "0\t\t"), (" x", "0\t\t"),
+            ("a" * 40, "1\t" + "a" * 15 + "\t"), ("p " + "9" * 40, "1\tp\t" + "9" * 15)]
+    sv = svc_run()
+    check("badname 0 find_a 0" in sv and "empty 0 null 0" in sv, "svc: a table with an empty name, an empty or a NULL table adds nothing")
+    check("fill30 1" in sv and "three 0 find_act 0" in sv and "two 1 find_i31 1 find_i32 0" in sv,
+          "svc: 32 items in all; a table that does not fit adds none of its items")
+    check("one_more 0" in sv and "[SVC] register: 1 items do not fit (32 of 32 used)" in sv, "svc: the 33rd item returns FALSE with a console line")
+    check("find_none 0 find_null 0" in sv and "act_unknown 0 noact 0" in sv, "svc: an unknown name or an item without an action: FALSE, nothing runs")
+    check("act 1 arg=[7] act_null 1 arg=[]" in sv, "svc: svc_act runs the action with its argument, \"\" for NULL")
+    check(sv.count("[DOC] shell.n") == 18 and "doc set: all 16 shell values are in use" in sv and "n99=0" in sv,
+          "svc: doc set keeps 16 values; the 17th says so and is not stored")
+    check('n3=[spaced  out ]' in sv and "n1_unchanged=[v1]" in sv, "svc: an existing value is replaced, the text after the name kept as it is")
+    check("name too long (at most 40" in sv and "value too long (at most 63" in sv and sv.count("usage: doc set") == 2
+          and "n4=[]" in sv and "n7_in_2_bytes=[v]" in sv, "svc: names and values are bounded, no name is the usage, a value is cut to the caller's room")
+    got = pure(*[("act", a) for a, _ in acts])
+    check(got == [w for _, w in acts], f"action split: name, then the rest after the spaces, both bounded ({got})")
+    L = layout('$$VAL,"time"$$$$BAR,"v",100$$$$SP,"cross",30,40$$$$LIST,"l",3$$$$NOPE$$', 500)
     check(L.rows[4][0] == "ERROR" and L.rows[4][3] > 0 and L.rows[4][4] == 16, "layout: ERROR is text sized")
     check(layout('$$SP,"torus"$$', 80).rows[0][3:] == (24, 24), "layout: SP default 24x24")
     tr = '$$TR,"T"$$\n$$BT,"a","x"$$'

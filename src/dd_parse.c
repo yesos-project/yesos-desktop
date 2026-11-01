@@ -56,6 +56,7 @@ static U0 entry_init(DdEntry* e, DdKind kind, U32 fg, U32 bg) {
     e->collapsed = FALSE;
     e->x = e->y = e->w = e->h = 0;
     e->seg0 = e->segn = 0;
+    e->live = 0;
 }
 
 // Only printable ASCII reaches the document; a tab is a space, a carriage
@@ -259,9 +260,11 @@ static Bool do_tag(Parser* p, const char* t, size_t len) {
         return TRUE;
     }
     if (StrCmp(name, "VAL") == 0) {
-        if (!str_arg(&c, s1, DD_TEXT_MAX) || !at_end(&c)) return FALSE;
+        n1 = DD_VAL_DEFAULT;
+        if (!str_arg(&c, s1, DD_TEXT_MAX)) return FALSE;
+        if (!at_end(&c) && (!comma(&c) || !num_arg(&c, &n1, DD_TEXT_MAX) || n1 < 1 || !at_end(&c))) return FALSE;
         e = add(p, DD_VALUE, p->fg, 0);
-        if (e) set_text(e, s1);
+        if (e) { set_text(e, s1); e->num = n1; }
         return TRUE;
     }
     if (StrCmp(name, "BAR") == 0 || StrCmp(name, "LIST") == 0) {
@@ -303,6 +306,8 @@ Dd* dd_parse(const char* src, size_t len) {
     d->height = 0;
     d->segs = NULL;
     d->nsegs = d->capsegs = 0;
+    d->live = NULL;
+    d->nlive = 0;
 
     Parser* p = (Parser*)Malloc(sizeof(Parser));
     if (!p) { Free(d); return NULL; }
@@ -338,5 +343,6 @@ U0 dd_free(Dd* d) {
     if (!d) return;
     if (d->e) Free(d->e);
     if (d->segs) Free(d->segs);
+    if (d->live) Free(d->live);
     Free(d);
 }

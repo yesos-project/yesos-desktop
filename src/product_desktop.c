@@ -15,6 +15,7 @@
 #include "files.h"
 #include "apps.h"
 #include "doldoc.h"
+#include "svc.h"
 
 const char* const PRODUCT_NAME = "YesOS Desktop";
 
@@ -31,6 +32,7 @@ U0 product_init(U0) {
     desktop_init();
     desktop_shell_register();
     files_shell_register();
+    svc_init();
     dd_shell_register();
     apps_init();
     input_init();
@@ -58,4 +60,5 @@ U0 product_boot_summary(U0) {
 U0 product_poll(U0) {
     hda_service();                      // keep a background sound's ring filled
     input_poll();
+    dd_poll();                          // live document elements, 10 Hz
 }

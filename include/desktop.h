@@ -125,6 +125,7 @@ U0            desktop_pointer(I32 x, I32 y, U32 buttons);   // from the input dr
 U0            desktop_wheel(I32 x, I32 y, I32 steps);   // to the window under (x, y); none: nothing
 Bool          desktop_key(U32 key);         // TRUE if the focused window's program took it
 U0            desktop_show(Window* w);      // its contents were redrawn: compose them
+U0            desktop_show_rect(Window* w, I32 x, I32 y, I32 rw, I32 rh);   // only that part of its contents (clipped to them)
 U0            desktop_set_title(Window* w, const char* title);
 U0            desktop_shell_register(U0);
 

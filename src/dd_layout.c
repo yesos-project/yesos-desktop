@@ -195,7 +195,7 @@ U0 dd_layout(Dd* d, I32 width) {
 
         I32  w, h, gap = 0;
         Bool own_line = FALSE, wraps = FALSE;
-        I32  len = text_len(e->text);
+        I32  len = e->kind == DD_VALUE && e->num > 0 ? e->num : text_len(e->text);   // VAL: the characters it reserves
         switch (e->kind) {
         case DD_BUTTON: w = (len + 2) * DD_CW; h = DD_CH + 4; gap = DD_GAP; break;
         case DD_LINK:   w = len * DD_CW; h = DD_CH; gap = DD_GAP; break;
@@ -253,4 +253,34 @@ Bool dd_toggle(Dd* d, DdEntry* e) {
     if (e->kind == DD_TREE) { e->collapsed = !e->collapsed; return TRUE; }
     if (e->kind == DD_CHECK) e->checked = !e->checked;
     return FALSE;
+}
+
+// ---- pure helpers for live elements (host-tested with the layout) ----------------------
+
+I32 dd_bar_value(const char* t) {
+    if (!t) return 0;
+    Bool neg = FALSE;
+    if (*t == '-' || *t == '+') { neg = *t == '-'; t++; }
+    if (!*t) return 0;
+    I32 v = 0;
+    for (; *t; t++) {
+        if (*t < '0' || *t > '9') return 0;
+        if (v <= 1000) v = v * 10 + (*t - '0');          // stops growing once over: no overflow
+    }
+    if (neg) return 0;
+    return v > 1000 ? 1000 : v;
+}
+
+Bool dd_split_action(const char* a, char* name, U32 nmax, char* arg, U32 amax) {
+    if (nmax) name[0] = '\0';
+    if (amax) arg[0] = '\0';
+    if (!a || !nmax || !amax || !*a || *a == ' ') return FALSE;
+    U32 n = 0;
+    while (*a && *a != ' ') { if (n + 1 < nmax) name[n++] = *a; a++; }
+    name[n] = '\0';
+    while (*a == ' ') a++;
+    n = 0;
+    while (*a) { if (n + 1 < amax) arg[n++] = *a; a++; }
+    arg[n] = '\0';
+    return TRUE;
 }
