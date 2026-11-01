@@ -27,6 +27,7 @@ Four boots:
 
 Non-zero exit status on failure.
 """
+import contextlib
 import os
 import re
 import shutil
@@ -166,6 +167,14 @@ def windows(vm):
 
 def ids(vm):
     return sorted(windows(vm))
+
+
+def use_clean_disk(tmpdir):
+    """`make run` seeds /APPS on yesos_disk.img, so the tests format their own."""
+    path = os.path.join(tmpdir, "clean.img")
+    with open(os.devnull, "w") as null, contextlib.redirect_stdout(null):
+        redsea_injector.format_disk(path, total_mb=64)
+    harness.SRC_DISK = path
 
 
 def new_disk(tmpdir, tag, src=None):
@@ -495,6 +504,7 @@ def boot_nodisk(tmpdir):
 
 def main():
     tmpdir = tempfile.mkdtemp(prefix="yesos_launcher_")
+    use_clean_disk(tmpdir)
     try:
         boot_apps(tmpdir)
         boot_seed(tmpdir)

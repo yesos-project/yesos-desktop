@@ -271,6 +271,7 @@ def main():
         return
     source_checks()
     tmpdir = tempfile.mkdtemp(prefix="yesos_player_")
+    tl.use_clean_disk(tmpdir)
     disk = os.path.join(tmpdir, "disk.img")
     qmp = os.path.join(tmpdir, "qmp.sock")
     shot = os.path.join(tmpdir, "shot.ppm")

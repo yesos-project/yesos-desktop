@@ -655,6 +655,7 @@ def boot_compile(tmpdir):
 
 def main():
     tmpdir = tempfile.mkdtemp(prefix="yesos_logic_")
+    tl.use_clean_disk(tmpdir)
     try:
         boot_counter(tmpdir)
         boot_hostile(tmpdir)
