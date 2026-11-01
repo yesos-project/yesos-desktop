@@ -176,8 +176,9 @@ def new_disk(tmpdir, tag, src=None):
 
 # ---- boot 1: apps, bad apps, the menu ---------------------------------------------------------------
 
-HOSTILE = 'x$$BT,y,sys.files$$'
-LONG_TITLE = "ABCDEFGHIJ" * 4
+HOSTILE = 'x$$BT,y,sys.files$$'                  # the tag ends at the first $$: not a valid APP line for dd_parse either
+EDGE_TITLE = "ABCDEFGHIJ" * 3 + "K"               # 31 characters: the longest title
+LONG_TITLE = "ABCDEFGHIJ" * 4                      # 40: not valid
 
 
 def boot_apps(tmpdir):
@@ -188,6 +189,11 @@ def boot_apps(tmpdir):
         "APPS/GOOD/MORE.DD": b"More of Good\n",
         "APPS/HOSTILE/APP.DD": f'$$APP,"{HOSTILE}",1$$\nbody\n'.encode(),
         "APPS/LONGT/APP.DD": f'$$APP,"{LONG_TITLE}",9$$\nbody\n'.encode(),
+        "APPS/JUNKX/APP.DD": b'$$APP,"T",x$$\nbody\n',
+        "APPS/JUNKT/APP.DD": b'$$APP,"T" junk$$\nbody\n',
+        "APPS/EDGE/APP.DD": f'$$APP,"{EDGE_TITLE}",9$$\nbody\n'.encode(),
+        "APPS/FILTER/APP.DD": b'$$APP,"Cost $5",8$$\nbody\n',
+        "APPS/TOOL.HQ": b"a HolyQ program, not an app\n",
         "APPS/NOSPR/APP.DD": b'$$APP,"No Sprite"$$\nbody\n',
         "APPS/ODD/APP.DD": b'$$APP,"Odd Sprite",99$$\nbody\n',
         "APPS/NOAPP/NOTES.TXT": b"a folder with no APP.DD\n",
@@ -196,8 +202,9 @@ def boot_apps(tmpdir):
         "APPS/BAD$$NAME/APP.DD": b'$$APP,"Bad Name",1$$\nbody\n',
         "X.DD": b"outside\n",
     }
-    apps = [("ABOUT", "My About", 2), ("GOOD", "Good App", 7), ("HOSTILE", label_of(HOSTILE), 1),
-            ("LONGT", label_of(LONG_TITLE), 9), ("NOSPR", "No Sprite", 0), ("ODD", "Odd Sprite", 99)]
+    apps = [("ABOUT", "My About", 2), ("EDGE", EDGE_TITLE, 9), ("FILTER", label_of("Cost $5"), 8), ("GOOD", "Good App", 7),
+            ("NOSPR", "No Sprite", 0), ("ODD", "Odd Sprite", 99)]
+    assert label_of("Cost $5") == "Cost ?5" and len(EDGE_TITLE) == 31
     r = Rig(tmpdir, "apps", new_disk(tmpdir, "apps"), files)
     vm = r.vm
     try:
@@ -207,15 +214,23 @@ def boot_apps(tmpdir):
         for line in ("[LAUNCHER] skipped NOAPP: no APP.DD",
                      "[LAUNCHER] skipped NOLINE: no valid APP line in APP.DD",
                      "[LAUNCHER] skipped STRAY.TXT: not a folder",
-                     "[LAUNCHER] skipped BAD$$NAME: unsafe name"):
+                     "[LAUNCHER] skipped BAD$$NAME: unsafe name",
+                     "[LAUNCHER] skipped HOSTILE: no valid APP line in APP.DD",
+                     "[LAUNCHER] skipped LONGT: no valid APP line in APP.DD",
+                     "[LAUNCHER] skipped JUNKX: no valid APP line in APP.DD",
+                     "[LAUNCHER] skipped JUNKT: no valid APP line in APP.DD"):
             check(boot.count(line) == 1, f"boot: exactly one console line {line!r} ({boot.count(line)})")
-        check("skipped ABOUT" not in boot and "skipped GOOD" not in boot and "skipped HOSTILE" not in boot,
-              "boot: the good apps are not reported")
+        check("skipped ABOUT" not in boot and "skipped GOOD" not in boot and "skipped NOSPR" not in boot and "skipped EDGE" not in boot,
+              "boot: the good apps are not reported (no sprite is fine)")
+        check("skipped TOOL.HQ" not in boot and "skipped HELLO.HQ" not in boot,
+              "boot: plain .HQ files in /APPS (one on the disk, the RamFS's HELLO.HQ) are skipped silently")
         check("[LAUNCHER] wrote" not in boot, "boot: /APPS exists, so no default app is written")
         check("left out" not in boot, "boot: no 'left out' line under the limit")
 
         got = vm.since(vm.send("apps", 2.5))
         listed = re.findall(r'^  (\S+)  "(.*)"\r?$', got, re.M)
+        check("skipped TOOL.HQ" not in got and "skipped HELLO.HQ" not in got and "skipped STRAY.TXT: not a folder" in got,
+              "apps: .HQ files are silent, another plain file is still reported")
         check(listed == [(f, l) for f, l, _ in apps], f"apps lists the good ones by folder name ({listed})")
         check(f"{len(apps)} app(s) in /APPS (at most 32)" in got, "apps says how many")
         check(got.count("[LAUNCHER] skipped NOAPP: no APP.DD") == 1, "apps scans again: one line for the folder with no APP.DD")
@@ -228,7 +243,7 @@ def boot_apps(tmpdir):
         mid = max(w)
         check(sorted(w) == [0, mid] and w[mid][0] == MENU_TITLE, f"Start opens the menu window ({w})")
         mw, md = menu(apps, mid)
-        r.screen([r.con, mw], mid, "the menu: Console and Files, then the apps by name; a hostile title is plain text, no extra button")
+        r.screen([r.con, mw], mid, "the menu: Console and Files, then the apps by name; a title with '$' is plain text; the hostile one is not listed, so no extra button")
         r.start()
         check(ids(vm) == [0], "Start again closes the menu")
         r.screen([r.con], 0, "menu closed: only the console")
@@ -265,15 +280,25 @@ def boot_apps(tmpdir):
         r.screen([r.con, gw], gid, "open:MORE.DD in the app loads it from the app's own folder")
         vm.send(f"window close {gid}", 1)
 
-        # The hostile entry runs app:HOSTILE, not sys.files.
+        # A title with '$' in it is a plain label; its entry runs app:FILTER.
         r.start()
         mid = max(windows(vm))
         mw, md = menu(apps2, mid)
-        r.click_entry(mw, md, "app:HOSTILE")
+        r.click_entry(mw, md, "app:FILTER")
         w = windows(vm)
         hid = max(w)
-        check(sorted(w) == [0, hid] and w[hid][0] == "APP.DD", f"the hostile entry opens that app, not the file browser ({w})")
+        check(sorted(w) == [0, hid] and w[hid][0] == "Cost $5", f"the entry with '$' in its title opens that app ({w})")
         vm.send(f"window close {hid}", 1)
+
+        # An app with no sprite in its APP line is valid and its document shows no error marker.
+        vm.send("apps run NOSPR", 2)
+        w = windows(vm)
+        nid = max(w)
+        nd = doc_of(("n",), ("t", "body"), ("n",))
+        nw = tw.Win(nid, w[nid][1], w[nid][2], 72, 24, "No Sprite")
+        nw.content = td.picture(nd.e, 0, "/APPS/NOSPR/APP.DD")[0]
+        r.screen([r.con, nw], nid, "NOSPR opens: no sprite in its APP line, and no error marker in the document")
+        vm.send(f"window close {nid}", 1)
 
         # Console and Files.
         vm.send("window min 0", 1)
@@ -299,7 +324,8 @@ def boot_apps(tmpdir):
         check("[LAUNCHER] GOOD in window" in got and len(ids(vm)) == len(n0) + 1, "apps run GOOD opens the app")
         vm.send(f"window close {max(ids(vm))}", 1)
         n0 = ids(vm)
-        for name, why in (("../X", "not a valid app name"), ("A/B", "not a valid app name"), ("..", "not a valid app name"),
+        for name, why in (("HOSTILE", "no valid APP line in APP.DD"), ("JUNKX", "no valid APP line in APP.DD"),
+                          ("../X", "not a valid app name"), ("A/B", "not a valid app name"), ("..", "not a valid app name"),
                           ("BAD$$NAME", "not a valid app name"), ("NOAPP", "no APP.DD"),
                           ("NOLINE", "no valid APP line in APP.DD"), ("STRAY.TXT", "no APP.DD"), ("NOPE", "no APP.DD")):
             got = vm.since(vm.send(f"apps run {name}", 1.5))
@@ -348,7 +374,8 @@ ABOUT_LINES = ["", "A small desktop for YesOS, the RISC-V operating system:", "w
 
 
 def boot_seed(tmpdir):
-    r = Rig(tmpdir, "seed", new_disk(tmpdir, "seed"))
+    disk = new_disk(tmpdir, "seed")
+    r = Rig(tmpdir, "seed", disk)
     vm = r.vm
     try:
         if not r.ok:
@@ -379,6 +406,21 @@ def boot_seed(tmpdir):
         r.screen([r.con, aw], aid, "About: the default document")
         out = vm.output()
         check("FATAL" not in out and "RISC-V EXCEPTION" not in out, "boot 2: no kernel faults")
+        vm.send('write /APPS/ABOUT/APP.DD $$APP,"Edited",2$$\nthe user changed it\n', 2)
+    finally:
+        r.stop()
+
+    # Second boot on the same image: the default is on the RedSea volume, and the user's edit is not overwritten.
+    with open(disk, "rb") as f:
+        names = [e["name"].upper() for e in redsea_injector.read_entries(f, redsea_injector.read_superblock(f))]
+    check("APPS/ABOUT/APP.DD" in names, f"the default app is on the RedSea volume after the first boot ({[n for n in names if 'APPS' in n]})")
+    r = Rig(tmpdir, "seed2", disk)
+    try:
+        if not r.ok:
+            return
+        check("[LAUNCHER] wrote" not in r.vm.output(), "second boot: /APPS is on the disk, nothing is written")
+        got = r.vm.since(r.vm.send("apps", 2))
+        check('  ABOUT  "Edited"' in got and "1 app(s) in /APPS" in got, "second boot: the user's edit of ABOUT survived (not overwritten by the default)")
     finally:
         r.stop()
 

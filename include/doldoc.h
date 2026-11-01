@@ -14,7 +14,7 @@
 // JU,0 / JU,1 (justify), BT,"label","action", LK,"label","action",
 // CB,"label",id[,0|1], TR,"title", SP,"name"[,w[,h]] (name: cross, torus,
 // terminal, files or audio; any other name is an error),
-// APP,"title",sprite (document metadata, no entry),
+// APP,"title"[,sprite] (document metadata, no entry),
 // VAL,"name"[,chars], BAR,"name",width, LIST,"name",rows.
 
 #define DD_MAX_SOURCE   (256 * 1024)   // bytes of source accepted
@@ -88,6 +88,11 @@ typedef struct {
 // NULL only when out of memory or len > DD_MAX_SOURCE. src need not be
 // NUL-terminated and may hold any bytes.
 Dd* dd_parse(const char* src, size_t len);
+// The grammar of the APP tag, used by dd_parse and by the launcher: t, len is the
+// tag without its $$ (`APP,"Title"` or `APP,"Title",sprite`). TRUE with the title
+// (at most title_max - 1 characters, cleaned) and the sprite number (0 if absent,
+// at most DD_NUM_MAX). Anything else, or text after it, is FALSE.
+Bool dd_app_line(const char* t, size_t len, char* title, U32 title_max, I32* sprite);
 U0  dd_free(Dd* d);
 
 // Positions every entry from 0,0 in document coordinates for a window

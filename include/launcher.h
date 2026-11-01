@@ -5,15 +5,16 @@
 #include "doldoc.h"
 
 // Applications: an app is a folder /APPS/NAME/ with a required APP.DD whose
-// first line is $$APP,"Title",sprite$$ (sprite: 1 cross, 2 torus, 7 terminal,
+// first line is $$APP,"Title"[,sprite]$$ (the grammar of dd_app_line, the same one
+// dd_parse uses; sprite: 1 cross, 2 torus, 7 terminal,
 // 8 files, 9 audio; any other number, or none, draws the default, cross) and
 // any other files it opens with open:NAME (looked up in its own folder only).
 // Putting a folder there is all it takes: no rebuild. The folders are scanned
 // at boot and every time the menu opens. NAME is 1..31 characters of
 // A-Z a-z 0-9 _ - . and does not start with '.'; a folder that is not an app
-// (a plain file, an unsafe name, no APP.DD, no APP line, an APP.DD over
-// DD_MAX_SOURCE) is skipped with one console line. The title shown is cut to
-// 31 characters and every character that could be markup ('$', '"') or is not
+// (a plain file other than *.HQ, which is skipped silently, an unsafe
+// name, no APP.DD, no valid APP line, an APP.DD over DD_MAX_SOURCE) is skipped with one console line. The title is at most
+// 31 characters (a longer one is not valid, as for dd_parse) and every character that could be markup ('$', '"') or is not
 // printable ASCII shows as '?': the file is untrusted and its text goes into
 // a generated document.
 //

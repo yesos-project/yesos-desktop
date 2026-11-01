@@ -66,31 +66,24 @@ static char label_char(U8 c) {
     return (c < 32 || c > 126 || c == '$' || c == '"') ? '?' : (char)c;
 }
 
-// `$$APP,"Title",sprite$$` at the start of d (n bytes, the first line only).
-// The title is cut to DD_TITLE_MAX - 1 characters; a sprite that is missing or
-// not a number is 0. FALSE if the line is not like that.
+// The first line of APP.DD (d, n bytes) must be one APP tag, by the grammar dd_parse uses
+// (dd_app_line). The title is made safe for the menu document; a missing sprite is 0.
 static Bool parse_app_line(const U8* d, size_t n, char* label, U32* sprite) {
-    static const char head[] = "$$APP,\"";
-    size_t i = 0;
-    for (; head[i]; i++) if (i >= n || d[i] != (U8)head[i]) return FALSE;
+    if (n < 2 || d[0] != '$' || d[1] != '$') return FALSE;
+    size_t i = 2;
+    while (i + 1 < n && !(d[i] == '$' && d[i + 1] == '$')) {
+        if (d[i] == '\n') return FALSE;                     // the tag must end on the first line
+        i++;
+    }
+    if (i + 1 >= n || i - 2 > DD_TAG_MAX) return FALSE;
+    char title[DD_TITLE_MAX];
+    I32 sp = 0;
+    if (!dd_app_line((const char*)d + 2, i - 2, title, sizeof(title), &sp)) return FALSE;
     U32 k = 0;
-    for (; i < n && d[i] != '"'; i++) {
-        if (d[i] == '\n') return FALSE;
-        if (k < DD_TITLE_MAX - 1) label[k++] = label_char(d[i]);
-    }
-    if (i >= n) return FALSE;
+    for (; title[k]; k++) label[k] = label_char((U8)title[k]);
     label[k] = '\0';
-    i++;                                                   // the closing quote
-    *sprite = 0;
-    if (i < n && d[i] == ',') {
-        U32 v = 0;
-        size_t j = i + 1;
-        while (j < n && d[j] >= '0' && d[j] <= '9' && v < 1000) v = v * 10 + (U32)(d[j++] - '0');
-        if (j > i + 1 && j + 1 < n && d[j] == '$' && d[j + 1] == '$') *sprite = v;
-    }
-    for (; i + 1 < n && d[i] != '\n'; i++)                 // the tag must end on the first line
-        if (d[i] == '$' && d[i + 1] == '$') return TRUE;
-    return FALSE;
+    *sprite = (U32)sp;
+    return TRUE;
 }
 
 static const char* sprite_name(U32 id) {
@@ -147,6 +140,8 @@ U32 launcher_scan(U0) {
         char label[DD_TITLE_MAX], why[96], path[VFS_MAX_PATH];
         U32 sprite = 0;
         if (e->type != VFS_TYPE_DIR && e->type != VFS_TYPE_APP_BUNDLE) {
+            size_t nl = StrLen(e->name);
+            if (nl > 3 && StrICmp(e->name + nl - 3, ".HQ") == 0) continue;   // HolyQ programs live here too (the RamFS has HELLO.HQ)
             kprintf("[LAUNCHER] skipped %s: not a folder\n", shown(e->name));
             continue;
         }
@@ -211,11 +206,11 @@ static Bool menu_key(Window* w, U32 key) {
     return s_menu_orig_key ? s_menu_orig_key(w, key) : TRUE;
 }
 
-typedef struct { U32 len; Bool full; } Out;
+typedef struct { U32 len; } Out;
 
 static U0 put(Out* o, const char* s) {
     for (; *s; s++) {
-        if (o->len + 1 >= MENU_SRC_MAX) { o->full = TRUE; return; }
+        if (o->len + 1 >= MENU_SRC_MAX) return;
         s_src[o->len++] = *s;
     }
     s_src[o->len] = '\0';
@@ -237,7 +232,7 @@ static const Builtin s_builtin[] = {
 
 // The menu document from the last scan; returns the number of rows and the widest label in *wide.
 static U32 build_menu(U32* wide) {
-    Out o = { 0, FALSE };
+    Out o = { 0 };
     char action[DD_ACTION_MAX];
     s_src[0] = '\0';
     put(&o, "$$APP,\"Applications\",1$$");

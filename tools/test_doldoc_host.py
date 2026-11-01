@@ -499,8 +499,23 @@ static int pure_main(void) {
     return 0;
 }
 
+/* one tag body per line: dd_app_line's verdict, title and sprite */
+static int app_main(void) {
+    char line[512];
+    while (fgets(line, sizeof line, stdin)) {
+        size_t n = strlen(line);
+        if (n && line[n - 1] == '\n') line[--n] = 0;
+        char t[DD_TITLE_MAX];
+        I32 sp = -1;
+        Bool ok = dd_app_line(line, n, t, sizeof t, &sp);
+        printf("%d\t%s\t%d\n", (int)ok, ok ? t : "", ok ? (int)sp : -1);
+    }
+    return 0;
+}
+
 int main(int argc, char** argv) {
     if (argc > 1 && !strcmp(argv[1], "pure")) return pure_main();
+    if (argc > 1 && !strcmp(argv[1], "app")) return app_main();
     if (argc > 1 && !strcmp(argv[1], "svc")) return svc_main();
     if (argc > 2 && !strcmp(argv[1], "lay")) return lay_main(argc, argv);
     if (argc > 1 && !strcmp(argv[1], "just")) return just_main();
@@ -953,6 +968,33 @@ def main():
     d = parse('$$APP,"Player",3$$\nx')
     check(d.title == "Player" and d.sprite == 3 and [e.kind for e in d.entries] == ["NEWLINE", "TEXT"],
           "APP: title and sprite, no entry of its own")
+    # the APP grammar is one: dd_app_line (the launcher's reader) and the tag handler of dd_parse agree
+    import random
+    bodies = ['APP,"T"', 'APP,"T",3', 'APP,"",0', 'APP,"T",', 'APP,"T",x', 'APP,"T",1x', 'APP,"T" junk', 'APP,"T",1 ',
+              'APP,"T",-1', 'APP,"T",2147483647', 'APP,"T",2147483648', 'APP,"T",99999999999', 'APP,"' + "t" * 31 + '"',
+              'APP,"' + "t" * 32 + '"', 'APP', 'APP,', 'APP,T', 'APP,"T', 'APP,"T""', 'APP ,"T"', 'app,"T"', 'APP,"a$b",1',
+              'APP,"T",1,2', 'APP,"T"1']
+    rnd = random.Random(8)
+    alpha = 'APP,"T"0123456789 x-$'
+    for _ in range(150):
+        b = list(rnd.choice(bodies[:3]))
+        for _ in range(rnd.randint(1, 3)):
+            b.insert(rnd.randrange(len(b) + 1), rnd.choice(alpha))
+        bodies.append("".join(b))
+    out = subprocess.run([EXE, "app"], input="\n".join(bodies).encode() + b"\n", capture_output=True).stdout.decode().split("\n")
+    bad = []
+    for body, line in zip(bodies, out):
+        ok = line.split("\t")[0] == "1"
+        d = parse("$$" + body + "$$")
+        if body.startswith("APP,") and "$$" not in body:
+            parsed = d.count == 0 and (not ok or (d.title, d.sprite) == (line.split("\t")[1], int(line.split("\t")[2])))
+            if ok != (d.count == 0) or (ok and not parsed):
+                bad.append(body)
+    check(len(out) > len(bodies) and not bad, f"APP: dd_app_line and dd_parse accept the same tags, with the same title and sprite ({bad[:3]})")
+    got = {b: out[i].split("\t")[0] for i, b in enumerate(bodies[:len(bodies) - 150])}
+    check([got[b] for b in ('APP,"T"', 'APP,"T",3', 'APP,"T",2147483647')] == ["1", "1", "1"] and
+          all(got[b] == "0" for b in ('APP,"T",', 'APP,"T",x', 'APP,"T" junk', 'APP,"T",2147483648', 'APP,"' + "t" * 32 + '"')),
+          "APP: the sprite is optional, a non-number, trailing text, a number over DD_NUM_MAX or a long title is not valid")
     check(parse("a\nb").count == 3 and kinds("a\nb") == ["TEXT", "NEWLINE", "TEXT"], "newline splits text")
     check(kinds("x" * 600) == ["TEXT"] * 3 and [len(e.text) for e in parse("x" * 600).entries] == [256, 256, 88],
           "text over DD_TEXT_MAX splits into several entries")

@@ -183,6 +183,22 @@ static U32 sprite_id(const char* name) {
     return DD_SP_NONE;
 }
 
+// The one grammar of the APP tag, shared with the launcher: `APP,"Title"` or
+// `APP,"Title",sprite` (t, len: the tag without its $$). Title: at most
+// title_max - 1 characters, no quote, shown cleaned (printable ASCII); sprite:
+// decimal digits, 0..DD_NUM_MAX, 0 if absent. Nothing may follow.
+Bool dd_app_line(const char* t, size_t len, char* title, U32 title_max, I32* sprite) {
+    static const char head[] = "APP,";
+    if (len < 4 || title_max < 2) return FALSE;
+    for (U32 i = 0; i < 4; i++) if (t[i] != head[i]) return FALSE;
+    Cur c = { t + 4, t + len };
+    I32 n = 0;
+    if (!str_arg(&c, title, title_max - 1)) return FALSE;
+    if (!at_end(&c) && (!comma(&c) || !num_arg(&c, &n, DD_NUM_MAX) || !at_end(&c))) return FALSE;
+    *sprite = n;
+    return TRUE;
+}
+
 // Handles one tag (t, len, no $$). FALSE: the tag is malformed.
 static Bool do_tag(Parser* p, const char* t, size_t len) {
     char name[DD_NAME_MAX];
@@ -254,7 +270,7 @@ static Bool do_tag(Parser* p, const char* t, size_t len) {
         return TRUE;
     }
     if (StrCmp(name, "APP") == 0) {
-        if (!str_arg(&c, s1, DD_TITLE_MAX - 1) || !comma(&c) || !num_arg(&c, &n1, DD_NUM_MAX) || !at_end(&c)) return FALSE;
+        if (!dd_app_line(t, len, s1, DD_TITLE_MAX, &n1)) return FALSE;
         for (U32 i = 0; (p->d->title[i] = s1[i]) != 0; i++) {}
         p->d->sprite = (U32)n1;
         return TRUE;
