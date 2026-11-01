@@ -286,6 +286,7 @@ Dd* dd_parse(const char* src, size_t len) {
     d->justify = FALSE;
     d->title[0] = 0;
     d->sprite = 0;
+    d->height = 0;
 
     Parser* p = (Parser*)Malloc(sizeof(Parser));
     if (!p) { Free(d); return NULL; }

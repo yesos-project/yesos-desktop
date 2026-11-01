@@ -4,8 +4,7 @@
 #include "types.h"
 
 // DolDoc documents: text with $$TAG,args$$ markup, parsed to a list of
-// entries. This is the parse step only (src/dd_parse.c); layout and paint
-// come later. The source is untrusted: every size is bounded and a bad tag
+// entries (src/dd_parse.c), laid out by src/dd_layout.c; paint comes later. The source is untrusted: every size is bounded and a bad tag
 // becomes a visible DD_ERROR entry, never silence and never a crash.
 //
 // Tags: RED GREEN BLUE YELLOW CYAN MAGENTA WHITE GOLD EMERALD (text colour),
@@ -44,11 +43,28 @@ typedef struct {
     Bool     justify;                  // JU,1 seen last
     char     title[DD_TITLE_MAX];      // APP metadata; empty if none
     U32      sprite;                   // APP metadata
+    I32      height;                   // dd_layout: content height in pixels
 } Dd;
 
 // NULL only when out of memory or len > DD_MAX_SOURCE. src need not be
 // NUL-terminated and may hold any bytes.
 Dd* dd_parse(const char* src, size_t len);
 U0  dd_free(Dd* d);
+
+// Positions every entry from 0,0 in document coordinates for a window
+// `width` pixels wide (below 8 counts as 8) and sets d->height. Cells are
+// 8x16, a line is 18 high (taller if an entry is). Entries inside a
+// collapsed tree (up to the next tree) get x,y,w,h = 0 (a sprite keeps its
+// asked size). TEXT, ERROR and VAL wider than the window become a block that
+// breaks at the width; any other single element wider than the window sits
+// at x = 0 and overflows. Run again after dd_toggle says so.
+U0 dd_layout(Dd* d, I32 width);
+// The first clickable entry (BUTTON, LINK, CHECK, TREE header) whose box
+// holds the point, or NULL. Pure: changes nothing. Entries inside a
+// collapsed tree are never returned.
+DdEntry* dd_hit(Dd* d, I32 x, I32 y);
+// Flips a tree (folded or not) or a checkbox. TRUE if the layout must run
+// again (a tree); FALSE for a checkbox, another kind, or an entry not of d.
+Bool dd_toggle(Dd* d, DdEntry* e);
 
 #endif // DOLDOC_H
