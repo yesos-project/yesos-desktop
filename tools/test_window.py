@@ -400,6 +400,8 @@ def main():
         m = vm.send("desktop bench", 4)
         out = vm.since(m)
         check("desktop bench: compose" in out and "desktop bench: scroll" in out, "desktop bench reports both measures")
+        idle = re.search(r"desktop bench: idle poll of the open documents: \d+ instructions per pass \(\d+ per second at 10 passes per second\), 0 element repaints and 0 pixels composed in 16 passes", out)
+        check(idle is not None, "desktop bench reports an idle poll: nothing repainted or composed in 16 passes")
         compare(vm.screendump(shot), desktop(W, H, 3, 3, COLS, ROWS, s.client(), s.ptr),
                 "after desktop bench: the same screen plus its output")
 

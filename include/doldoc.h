@@ -187,6 +187,7 @@ U0      dd_shell_register(U0);              // doc open <file.DD>, doc status, d
 // (only the element, only the part on screen) what changed. A service that
 // does not exist yet is looked up again at every poll.
 U0 dd_poll(U0);
+U0 dd_poll_now(U0);                        // the same pass with no 100 ms limit (desktop bench)
 extern U64 dd_repaints;                     // element repaints since boot
 
 #endif // DOLDOC_H

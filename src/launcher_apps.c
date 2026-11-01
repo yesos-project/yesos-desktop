@@ -17,6 +17,18 @@ const LauncherDefault launcher_defaults[] = {
       "Every application is a folder in /APPS with an APP.DD file.\n"
       "Put a new folder there and it is in the Start menu the next\n"
       "time you open it. No rebuild.\n" },
+    // This app is a document and services, nothing else: the list is files.music,
+    // the values and the bar are audio.*, the buttons run audio.* actions (a button
+    // with no argument of its own passes the selected row; Enter runs the first one).
+    { "PLAYER", "APP.DD",
+      "$$APP,\"Player\",9$$"
+      "$$SP,\"audio\",32,32$$ Player\n"
+      "$$LIST,\"files.music\",8$$"
+      "$$VAL,\"audio.title\",24$$ $$VAL,\"audio.state\",8$$\n"
+      "$$BAR,\"audio.pos\",400$$\n"
+      "$$BT,\"Play\",\"audio.play\"$$ $$BT,\"Pause\",\"audio.pause\"$$ $$BT,\"Stop\",\"audio.stop\"$$ "
+      "$$BT,\"Prev\",\"audio.prev\"$$ $$BT,\"Next\",\"audio.next\"$$\n"
+      "Up and Down choose a track, Enter plays it.\n" },
 };
 
 const U32 launcher_default_count = sizeof(launcher_defaults) / sizeof(launcher_defaults[0]);

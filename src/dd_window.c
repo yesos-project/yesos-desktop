@@ -376,13 +376,11 @@ static Bool doc_key(Window* w, U32 key) {
     return TRUE;
 }
 
-U0 dd_poll(U0) {
-    if (!s_bound) return;                                  // nothing live anywhere: one compare
-    U64 now = timer_get_uptime_ms();
-    if (now < s_next_poll) return;
-    s_next_poll = now + DD_POLL_MS;
+// One pass over every open, visible document: each live element is read
+// again and repainted only if what it shows changed.
+U0 dd_poll_now(U0) {
     DesktopState* ds = desktop_state();
-    if (!ds->on) return;
+    if (!s_bound || !ds->on) return;
     for (U32 id = 0; id < ds->next_id; id++) {             // by id each time: nothing is held across a repaint
         Window* w = desktop_window(id);
         if (!w || w->minimized || w->on_key != doc_key) continue;
@@ -392,6 +390,14 @@ U0 dd_poll(U0) {
             if (refresh(&dw->d->e[L->entry], L)) repaint_live(w, L);
         }
     }
+}
+
+U0 dd_poll(U0) {
+    if (!s_bound) return;                                  // nothing live anywhere: one compare
+    U64 now = timer_get_uptime_ms();
+    if (now < s_next_poll) return;
+    s_next_poll = now + DD_POLL_MS;
+    dd_poll_now();
 }
 
 static U0 doc_resized(Window* w, const Surface* old) {

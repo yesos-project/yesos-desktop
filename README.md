@@ -41,6 +41,7 @@ own tests.
 | **Apps in windows**: HolyQ programs run in an isolated PMP cell, each in its own window, with keys and pointer through `input()` | `src/apps.c` |
 | **DolDoc documents** (`.DD`): text with `$$TAG$$` markup (colours, buttons, links, checkboxes, trees, vector sprites, `$$JU,1$$` justified text, error markers) parsed to a bounded list of entries, laid out, painted and shown in a scrollable window; `open:NAME` loads a document of the same folder. **Live elements**: `$$VAL$$`, `$$BAR$$` and `$$LIST$$` bound by name to a service table, polled at 10 Hz only for windows that are on screen, repainting only the element that changed | `src/dd_parse.c`, `src/dd_layout.c`, `src/dd_justify.c`, `src/dd_sprite.c`, `src/dd_paint.c`, `src/dd_window.c`, `src/svc.c` |
 | **Applications and the Start menu**: an app is a folder `/APPS/NAME/` with an `APP.DD` (its first line `$$APP,"Title",sprite$$`); no rebuild. The folders are scanned at boot and each time the **Start** button opens the menu, a DolDoc document made from the scan (Console, Files, then the apps by name, at most 32); a folder that is not an app is skipped with one console line (plain `.HQ` files are not reported). The APP line has one grammar, shared with the document parser (`dd_app_line`). Default apps are written to `/APPS` on the first boot only. Names and titles from the disk cannot inject markup into the menu | `src/launcher.c`, `src/launcher_apps.c` |
+| **Player**: an application with no code of its own, `/APPS/PLAYER/APP.DD`, one document: a `$$LIST$$` of `files.music`, the track and state as `$$VAL$$`, the position as `$$BAR$$` (not clickable), and Play, Pause, Stop, Prev and Next buttons that run `audio.*`. Enter plays the selected row (Play is the first button), Up and Down choose. Closing its window leaves the sound playing; opening it again shows the same track; minimised, nothing is repainted. No file in `src/` names it except its text in the default-apps table | `src/launcher_apps.c` |
 | **HD Audio**: tones, WAV files bit for bit, other rates resampled to the codec's, playback in the background with pause and position. **Audio and files services** for documents: a 64-track play queue (`audio.play`, `.pause`, `.stop`, `.next`, `.prev`; values `audio.title`, `.state`, `.pos`) and `files.music` (the `.WAV` files of `/MUSIC`, sorted); read only | `src/hda.c`, `src/wav.c`, `src/audio_shell.c`, `src/svc_audio.c`, `src/svc_files.c` |
 | **Keyboard and tablet** (virtio): US and Spanish layouts with dead keys, a pointer | `src/input.c` |
 | **Console on the screen**: in its window or the whole screen, with line editing and history | `src/terminal.c` |
@@ -54,12 +55,19 @@ Requirements (clang, lld, llvm, QEMU, Rust, Python): see the
 ```bash
 git clone --recurse-submodules https://github.com/yesos-project/yesos-desktop && cd yesos-desktop
 make prover-setup        # once (Z3, in core/tools/.venv)
-make                     # yesos.elf (752 848 bytes, text 384 700; 742 384 and 378 940 before applications and the Start menu)
+make                     # yesos.elf (757 096 bytes, text 385 236; 752 848 and 384 700 before the player and the idle-poll line of `desktop bench`)
 make run-gui             # the screen in a window (UI=gtk, or UI=sdl): type there or in the terminal
 make run                 # serial console only (Ctrl-A X to quit), sound via PulseAudio
 make run AUDIO=none      # the same without sound (or AUDIO=pipewire, alsa)
-make test                # tools/test_*.py: desktop, audio, display, input, window, files, fileops, ... services, player_audio, launcher
+make test                # tools/test_*.py: desktop, audio, display, input, window, files, fileops, ... services, player_audio, launcher, player
 ```
+
+The default apps (About and the Player) are written to `/APPS` only when
+the volume has no `/APPS` at all, so a disk that already has one does not
+receive the Player. To add it there, make the folder (`mkdir /APPS/PLAYER`)
+and put in it the `APP.DD` of a disk that has it (the browser copies files,
+not folders, so copy the file, F5), or inject the text of the `PLAYER` entry of
+`src/launcher_apps.c`. There is deliberately no upgrade path.
 
 Add an application in three lines (no rebuild; it is in the Start menu the next time it opens):
 
@@ -122,6 +130,35 @@ is measured today: see the
   | Scroll the console's contents, 800x640 | 5.01 | 3.03 | 0.24 |
 
   The audio ring is filled the same way (`ym_memcpy`).
+
+- **Idle repaint**: with a document open and nothing changing, what the
+  desktop spends. `desktop bench` prints it as *one idle poll*: retired
+  instructions (`minstret`) for one pass of `dd_poll_now`, the 100 ms poll
+  of `dd_poll` without its time limit, over every open, visible document
+  (each live element read again, compared with what it shows, nothing
+  repainted), the mean of 16 passes, with the element repaints and pixels
+  composed in those 16 passes (both must be 0). Only meaningful under
+  `-icount -smp 1`; `tools/bench_idle.py` boots that way, opens the player and
+  runs it three times. Measured:
+
+  | | Instructions | Screen, windows |
+  |---|---:|---|
+  | YesOS Desktop, one idle poll (a pass every 100 ms, so 7 800 a second) | 780 | 1024x768, 2 (console and the player, stopped); 0 repaints, 0 pixels composed |
+  | YesOS Desktop, composing the whole screen once, for comparison | 476 339 | the same |
+  | `yesos-lab` `wm_render`, one call | 9 911 847 to 9 912 678 (7 samples) | 1280x720, 0 windows (its default desktop: gradient, grid, icons, two HUD widgets, top bar) |
+
+  The screens are not the same, so these are not a ratio of like with like.
+  What differs by design: the lab's main loop calls `wm_render` on every pass
+  (it redraws the whole desktop whether or not anything changed: about 10.8
+  instructions per pixel of 921 600), the desktop spends 780 instructions
+  to find out that nothing changed and composes nothing. Method for the
+  lab: a temporary copy of `yesos-lab` (not the repository) with minstret read
+  around the `wm_render` call in `kernel/main.c`, mean of 512 calls printed
+  to the console, booted with `-smp 1 -icount shift=0`, bochs-display, virtio
+  keyboard and tablet and no input sent; `hartprof` (which counts per
+  function and per hart, with no `-icount`) was not needed because the
+  call count was one per loop pass and minstret is exact with one hart. The
+  lab's repository was not modified.
 
 ```text
 Desktop     desktop [status]   desktop on   desktop off   desktop move <x> <y>   desktop bench
@@ -359,17 +396,29 @@ the newer suites, faults were put in on purpose to see them caught (below).
 | `test_audio.py` | 48 | tones (duration, frequency, level, SINAD), WAV files bit for bit, other rates resampled (bit for bit against the host, SINAD), bad files refused |
 | `test_display.py` | 23 | modes, test pattern, text in four colours, clipping, no display |
 | `test_input.py` | 35 | both layouts exactly, editing keys, the layout across a reboot, pointer, clicks, wheel, the console on the screen |
-| `test_window.py` | 37 | one and several windows: drags, raise, focus, close, a covered console, at most 8; the screen after `desktop bench` |
+| `test_window.py` | 38 | one and several windows: drags, raise, focus, close, a covered console, at most 8; the screen after `desktop bench`, and its idle-poll line |
 | `test_files.py` | 30 | browser and viewer, keys to the focused window, WAV files in the background |
 | `test_fileops.py` | 24 | copy, rename, delete, new folder, every refusal, fsck, the disk after a reboot |
 | `test_resize.py` | 13 | the console shrunk and grown (by its grip) with its text kept, a plain window grown and clamped, the browser re-laid out, an app's window fixed; pixel for pixel |
 | `test_taskbar.py` | 14 | the task bar's buttons; minimise from the title bar and from the bar, restore, focus to the window below, presses where a minimised window was; pixel for pixel |
-| `test_launcher.py` | 78 | four boots: a `/APPS` of good apps (a hostile title, a title over 31 characters, an unknown and a missing sprite) and four things that are not apps (each skipped with exactly one console line); the Start menu pixel for pixel against the model, Start again and Escape closing it, a folder written while running listed the next time it opens, choosing Console, Files and an app (and `open:` staying in the app's folder), names with `/`, `..` or `$$` refused, every window in use, seven windows plus the menu; the default About app on a disk with no `/APPS` rebooted with the user's edit kept; 35 apps cut to 32, a menu taller than the screen cut and scrolled with the wheel; a disk with no RedSea volume |
+| `test_launcher.py` | 78 | four boots: a `/APPS` of good apps (a hostile title, a title over 31 characters, an unknown and a missing sprite) and four things that are not apps (each skipped with exactly one console line); the Start menu pixel for pixel against the model, Start again and Escape closing it, a folder written while running listed the next time it opens, choosing Console, Files and an app (and `open:` staying in the app's folder), names with `/`, `..` or `$$` refused, every window in use, seven windows plus the menu; the default About and Player apps on a disk with no `/APPS` rebooted with the user's edit kept; 35 apps cut to 32, a menu taller than the screen cut and scrolled with the wheel; a disk with no RedSea volume |
+| `test_player.py` | 51 | the player, end to end by clicks and keys through QMP: its document in `src/launcher_apps.c` equal to the one built from the grammar, no other file in `src/` or `include/` naming it; Start then Player; the window pixel for pixel (stopped, a row selected, paused with the bar at the held position, after a close and reopen, restored from minimised, at the end of a run); Play on the selected row, Pause toggling, Enter, Next, Prev, Stop; the progress growing; the window closed while a track plays (the sound goes on, no fault, the reopened window shows the same track); minimised (playback continues, `dd_repaints` stops); a track deleted after the queue was made (a console message, the next one plays); the last track ending (stopped, no title); 4 drags of the window during playback with 0 underruns (QEMU's HD Audio model, not real hardware) |
 | `test_doldoc.py` | 74 | DolDoc windows pixel for pixel against a model of the layout and painting: `doc open` and Enter in the browser, checkbox and tree clicks, `open:` loading and its refusals (`..`, `/`, empty, sub-folders), scrolling with keys and the wheel (three lines a notch, clamped at both ends, a short document stays), clicks after scrolling and after dragging the grip, a binary file, memory given back on close; the five sprites at several sizes and cut by the window edge, the sprite marks, justified paragraphs and their reflow |
 | `test_services.py` | 57 | live elements pixel for pixel: markers for unknown services, repaint within 200 ms of exactly the element's rectangle, a value cut to its box, nothing repainted or composed for 3 s, BAR clamped (0, 500, 1000, over, negative, text), LIST by click and arrows with its ends, the selected row as an argument, Enter, an unknown action, a minimised window not polled and right when restored, `doc set` limits |
 | `test_player_audio.py` | 44 | the audio and files services: `files.music` (only WAV files, sorted, an empty list with no `/MUSIC`, a deleted file gone within 2.5 s), the queue played in order bit for bit in the recording, a corrupt and a deleted file reported and skipped, pause inserting silence with no sample lost and the position held, stop, next on the last track, prev on the first and on others, bad and out-of-range rows, services that cannot write |
 | `test_doldoc_host.py` | 202 | the DolDoc parser, layout, line breaker and sprites built on the host with AddressSanitizer and UBSan: 20 000 fuzzed documents with out-of-memory injection, `dd_justify` against a brute force over every set of breaks, justified layout from the rules, `surf_line` and `dd_sprite` on surfaces ringed by guard words (clipping equals drawing on a larger canvas, any size or position is safe) |
 | `test_apps.py` | 16 | apps in cells: input events exactly, the window pixel for pixel, the console free while an app sleeps, close stops it, the PMP stops a hostile app |
+
+Faults put in on purpose in the player's suite (each makes its check fail and was
+restored): a button's action misspelled in the document and the word
+"player" in another source file and in a comment of the table outside its
+entry (the three source checks); Enter doing nothing (the Enter check and, with
+the selection kept, Next and Prev after it); a minimised document still polled
+(`dd_repaints` keeps growing); closing a document window stopping the audio
+(the sound-goes-on and reopen checks); `desktop bench` reporting one repaint (the
+idle-poll check of `test_window.py`); a busy loop of 600 000 iterations in
+`compose` (the underrun check: 13, QEMU's model). The same loop with 6 000 000
+iterations made the system too slow to finish the run at all.
 
 <details>
 <summary><b>Audio</b>: measured tones and WAV files</summary>

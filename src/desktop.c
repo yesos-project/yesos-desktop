@@ -3,6 +3,7 @@
 // ============================================================================
 
 #include "desktop.h"
+#include "doldoc.h"
 #include "display.h"
 #include "terminal.h"
 #include "font.h"
@@ -680,11 +681,20 @@ static U0 desktop_bench(U0) {
     for (U32 i = 0; i < 16; i++) surf_scroll(&con->content, 0, 0, con->content.w, con->content.h, 0, 0);
     U64 ts = (instret() - t0) / 16;
     con->content.damage = dmg;
+    // An idle poll: dd_poll's pass over the open documents (every live element
+    // read again) with nothing changing. 16 passes with no 100 ms limit.
+    U64 r0 = dd_repaints, p0 = g.composed_px;
+    t0 = instret();
+    for (U32 i = 0; i < 16; i++) dd_poll_now();
+    U64 ti = (instret() - t0) / 16;
+    U64 rep = dd_repaints - r0, pxc = g.composed_px - p0;
     U64 px = (U64)d->width * d->height, cpx = (U64)con->content.w * con->content.h;
     kprintf("desktop bench: compose %ux%u: %u instructions (%u.%02u per pixel)\n", (U64)d->width, (U64)d->height,
             tc, tc / px, tc * 100 / px % 100);
     kprintf("desktop bench: scroll the console contents %ux%u: %u instructions (%u.%02u per pixel)\n",
             (U64)con->content.w, (U64)con->content.h, ts, ts / cpx, ts * 100 / cpx % 100);
+    kprintf("desktop bench: idle poll of the open documents: %u instructions per pass (%u per second at 10 passes per second), "
+            "%u element repaints and %u pixels composed in 16 passes\n", ti, ti * 10, rep, pxc);
     kprintf("desktop bench: retired instructions (minstret): meaningful only under QEMU -icount -smp 1, or on a board\n");
 }
 
