@@ -337,7 +337,8 @@ def main():
     d1, o1, lg = doc1(), other(), longdoc()
     bd, braw = bindoc()
     files = {"DOC1.DD": d1.src.encode(), "OTHER.DD": o1.src.encode(), "LONG.DD": lg.src.encode(),
-             "BIN.DD": braw, "X.DD": b"Not to be loaded.\n"}
+             "BIN.DD": braw, "X.DD": b"Not to be loaded.\n",
+             "BIG.DD": b"a" * (256 * 1024 + 1)}
     for name, data in files.items():
         check(redsea_injector.inject_bytes(disk, data, name), f"{name} ({len(data)} bytes) put on the disk")
 
@@ -365,6 +366,37 @@ def main():
               "doc open on a missing file says so and opens no window")
         m = vm.send("doc open", 1.5)
         check("usage: doc open <file.DD>" in vm.since(m), "doc open without a file prints the usage")
+        m = vm.send("doc openfoo", 1.5)
+        check("usage:" in vm.since(m) and list(windows(vm)) == [0], "doc openfoo is not doc open")
+
+        # a file over the limit: the reason, no window
+        m = vm.send("doc open /BIG.DD", 3)
+        check("doc: /BIG.DD: too large (262145 bytes, the limit is 262144)" in vm.since(m) and list(windows(vm)) == [0],
+              "a document over 256 KiB is refused with the reason and opens no window")
+
+        # a document in a folder: open:B.DD is looked up beside it
+        vm.send("mkdir /SUB", 1)
+        sa, sb = Doc(), Doc()
+        sa.text("SubA")
+        sa.bt("Next", "open:B.DD")
+        sb.text("SubB reached")
+        vm.send("write /SUB/A.DD " + sa.src, 1)
+        vm.send("write /SUB/B.DD " + sb.src, 1)
+        m = vm.send("doc open /SUB/A.DD", 1.5)
+        r = re.search(r"\[DOC\] window (\d+): /SUB/A.DD", vm.since(m))
+        check(r is not None, "doc open /SUB/A.DD opens a document in a folder")
+        if r:
+            swid = int(r.group(1))
+            sw = docwin(swid, "A.DD", sa.e, 0, "/SUB/A.DD")
+            screen([con, sw], swid, "document in /SUB: its picture")
+            layout(sa.e, COLS * 8)
+            s.point(*center(sa.e[1], sw))
+            vm.button("left", True)
+            vm.button("left", False)
+            time.sleep(0.7)
+            sw = docwin(swid, "B.DD", sb.e, 0, "/SUB/B.DD")
+            screen([con, sw], swid, "open:B.DD from /SUB/A.DD loads /SUB/B.DD (folder of the document)")
+            vm.send(f"window close {swid}", 1)
 
         # doc open: the picture is the model's
         m = vm.send("doc open /DOC1.DD", 1.5)

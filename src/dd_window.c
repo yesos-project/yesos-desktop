@@ -149,13 +149,13 @@ static U0 doc_click(Window* w, I32 x, I32 y, Bool dbl) {
     if (y < 0 || y >= view_h(w)) return;
     DdEntry* e = dd_hit(dw->d, x, y + dw->scroll);
     if (!e) return;
-    dw->msg[0] = '\0';
     if (e->kind == DD_BUTTON || e->kind == DD_LINK) {
         char action[DD_ACTION_MAX];                        // the entry is freed if the action loads a document
         copy(action, sizeof(action), e->action);
         run_action(w, action);
         return;
     }
+    dw->msg[0] = '\0';
     if (dd_toggle(dw->d, e)) relayout(w);
     draw(w);
 }
@@ -227,8 +227,9 @@ Window* dd_open(const char* path, char* why, U32 why_max) {
     char dir[VFS_MAX_PATH];
     copy(dir, sizeof(dir), canon);
     U32 n = (U32)StrLen(dir);
-    while (n > 1 && dir[n - 1] != '/') n--;
-    dir[n > 1 ? n - 1 : 1] = '\0';                         // the folder; "/" for the root
+    while (n > 0 && dir[n - 1] != '/') n--;
+    if (n <= 1) copy(dir, sizeof(dir), "/");               // the root, or no '/' at all
+    else dir[n - 1] = '\0';                                // the folder
     Window* w = make_window(d, dir, canon, base_name(canon));
     if (!w) ksnprintf(why, why_max, "no room for another window");
     return w;
@@ -264,7 +265,7 @@ static Bool doc_run(const char* cmd) {
     }
     if (StrCmp(cmd, "doc") == 0 || shell_is_prefix("doc ", cmd)) {
         const char* p = cmd[3] ? cmd + 4 : "";
-        if (!has_prefix(p, "open")) { kprintf("usage: doc open <file.DD> | doc status\n"); return TRUE; }
+        if (!has_prefix(p, "open") || (p[4] && p[4] != ' ')) { kprintf("usage: doc open <file.DD> | doc status\n"); return TRUE; }
         p += 4;
         while (*p == ' ') p++;
         if (!*p) { kprintf("usage: doc open <file.DD>\n"); return TRUE; }
