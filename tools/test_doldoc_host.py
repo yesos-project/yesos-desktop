@@ -5,7 +5,7 @@ UBSan (both fatal) and a small C driver that supplies Malloc, Free, MemCpy and
 StrCmp, counts live allocations and can fail the Nth one. The unit checks run
 documents through the driver and read back the entries it prints; the fuzz
 phase feeds it random bytes and mutated valid documents (and out-of-memory
-injection) and demands no sanitizer report, no leak and valid entries.
+injection: every allocation of every document fails in turn) and demands no sanitizer report, no leak and valid entries.
 Non-zero exit status on failure.
 """
 import os
@@ -53,7 +53,7 @@ DRIVER = r'''
 #undef ptrdiff_t
 
 static long live, fail_at, calls;
-void* Malloc(size_t n) { if (fail_at && ++calls == fail_at) return NULL; live++; return malloc(n ? n : 1); }
+void* Malloc(size_t n) { if (++calls == fail_at) return NULL; live++; return malloc(n ? n : 1); }
 void  Free(void* p) { if (p) { live--; free(p); } }
 void* MemCpy(void* d, const void* s, size_t n) { return memmove(d, s, n); }
 int   StrCmp(const char* a, const char* b) { return strcmp(a, b); }
@@ -105,13 +105,17 @@ int main(int argc, char** argv) {
         if (fread(&len, 4, 1, stdin) != 1) break;
         char* buf = malloc(len ? len : 1);
         if (fread(buf, 1, len, stdin) != len) return 3;
-        for (int fa = 0; fa <= (docs % 7 == 0 ? 4 : 0); fa++) {   /* every 7th: also fail an early allocation */
+        fail_at = 0; calls = 0;                    /* once clean, counting the allocations */
+        Dd* d0 = dd_parse(buf, len);
+        long total = calls;
+        if (!check(d0) || (!d0 && len <= DD_MAX_SOURCE)) { fprintf(stderr, "bad result, doc %ld\n", docs); return 1; }
+        dd_free(d0);
+        if (live) { fprintf(stderr, "leak %ld, doc %ld\n", live, docs); return 2; }
+        for (long fa = 1; fa <= total; fa++) {     /* then fail each allocation in turn */
             fail_at = fa; calls = 0;
             Dd* d = dd_parse(buf, len);
-            if (!check(d)) { fprintf(stderr, "invalid result, doc %ld\n", docs); return 1; }
-            if (!d && len <= DD_MAX_SOURCE && !fa) { fprintf(stderr, "NULL without cause, doc %ld\n", docs); return 1; }
-            dd_free(d);
-            if (live) { fprintf(stderr, "leak %ld, doc %ld\n", live, docs); return 2; }
+            if (d || !check(d)) { fprintf(stderr, "failed allocation %ld not reported, doc %ld\n", fa, docs); return 1; }
+            if (live) { fprintf(stderr, "leak %ld after failed allocation %ld, doc %ld\n", live, fa, docs); return 2; }
         }
         fail_at = 0;
         free(buf);
@@ -205,6 +209,7 @@ def fuzz(seeds):
             doc = bytes(b)
         recs.append(doc)
     recs.append(b"a\n" * 10000)
+    recs.append(b"a\n" * 100)                      # growth 16 -> 32 -> 64 -> 128: each Malloc fails in turn
     recs.append(b"$$" * 5000)
     recs.append(b"$$" + b"A" * 100000)
     recs.append(b"x" * DD_MAX_SOURCE)
@@ -253,6 +258,10 @@ def main():
                 '$$CB,"x"$$', '$$BAR,"v",$$', '$$LIST,"v",-1$$', '$$APP,"' + "t" * 40 + '",1$$', "$$red$$"):
         check(kinds(bad) == ["ERROR"], f"malformed tag is a visible error: {bad[:30]!r}")
     check(kinds("$$" + "A" * 300 + "$$") == ["ERROR"], "tag over DD_TAG_MAX is one error")
+    long_ok = '$$BT,"' + "A" * 200 + '","' + "B" * 60 + '"$$'     # well formed in every part, 270 characters
+    check(len(long_ok) - 4 > 256 and [(e.kind, e.text) for e in parse(long_ok).entries] == [("ERROR", "[tag too long]")],
+          "a well-formed tag over DD_TAG_MAX is still refused")
+    check(entry('$$BT,"' + "A" * 200 + '","' + "B" * 30 + '"$$').kind == "BUTTON", "a tag just under DD_TAG_MAX is accepted")
     check(kinds("$$" + "A" * 300 + "$$ok") == ["ERROR", "TEXT"], "text after an over-long tag survives")
     check(kinds("a$$RED") == ["TEXT", "ERROR"], "unterminated tag after text")
     d = parse("a\n" * 10000)
@@ -261,7 +270,7 @@ def main():
     check(r.stdout.startswith(b"NULL"), "source over DD_MAX_SOURCE returns NULL")
     check(parse(b"x" * DD_MAX_SOURCE).count > 0, "source of exactly DD_MAX_SOURCE parses")
     rc, out, err = fuzz(20000)
-    check(rc == 0 and out.startswith("FUZZ 20005"), f"fuzz: 20000 random/mutated documents + 5 limit cases, OOM injection, "
+    check(rc == 0 and out.startswith("FUZZ 20006"), f"fuzz: 20000 random/mutated documents + 6 limit cases, OOM injection, "
           f"no sanitizer report, no leak (exit {rc} {out} {err})")
     print()
     if failures:

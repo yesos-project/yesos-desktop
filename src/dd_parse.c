@@ -11,7 +11,7 @@
 #include "memory.h"
 
 // Colours: the lab's COLOR_* values (yesos-lab/include/graphics.h)
-#define DD_C_DEFAULT  0x00E2E8F0   // COLOR_TITANIUM_WHITE
+#define DD_C_DEFAULT  0x00FFFF55   // the lab's doc->default_fg: COLOR_YELLOW
 #define DD_C_BLACK    0x00000000
 #define DD_C_GRAY     0x00AAAAAA   // COLOR_LIGHT_GRAY
 #define DD_C_RED      0x00FF5555   // COLOR_LIGHT_RED
