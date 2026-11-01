@@ -310,7 +310,7 @@ the newer suites, faults were put in on purpose to see them caught (below).
 | `test_fileops.py` | 24 | copy, rename, delete, new folder, every refusal, fsck, the disk after a reboot |
 | `test_resize.py` | 13 | the console shrunk and grown (by its grip) with its text kept, a plain window grown and clamped, the browser re-laid out, an app's window fixed; pixel for pixel |
 | `test_taskbar.py` | 14 | the task bar's buttons; minimise from the title bar and from the bar, restore, focus to the window below, presses where a minimised window was; pixel for pixel |
-| `test_doldoc.py` | 46 | DolDoc windows pixel for pixel against a model of the layout and painting: `doc open` and Enter in the browser, checkbox and tree clicks, `open:` loading and its refusals (`..`, `/`, empty, sub-folders), scrolling, a binary file, memory given back on close |
+| `test_doldoc.py` | 68 | DolDoc windows pixel for pixel against a model of the layout and painting: `doc open` and Enter in the browser, checkbox and tree clicks, `open:` loading and its refusals (`..`, `/`, empty, sub-folders), scrolling with keys and the wheel (three lines a notch, clamped at both ends, a short document stays), clicks after scrolling and after dragging the grip, a binary file, memory given back on close |
 | `test_apps.py` | 16 | apps in cells: input events exactly, the window pixel for pixel, the console free while an app sleeps, close stops it, the PMP stops a hostile app |
 
 <details>

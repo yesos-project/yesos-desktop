@@ -17,6 +17,7 @@
 #define DD_STATUS_BG    0xD8D4C8
 #define DD_STATUS_TEXT  0x404040
 #define DD_LINE_STEP    18             // one Up or Down: a text line
+#define DD_WHEEL_STEP   (3 * DD_LINE_STEP)   // one wheel notch: three lines
 
 typedef struct {
     Dd*   d;
@@ -160,24 +161,46 @@ static U0 doc_click(Window* w, I32 x, I32 y, Bool dbl) {
     draw(w);
 }
 
+// Scrolled to top (clamped). A step smaller than the view moves the pixels
+// that stay and paints only the rows that come into view.
+static U0 scroll_to(Window* w, I32 top) {
+    DdWin* dw = (DdWin*)w->data;
+    I32 m = max_scroll(w, dw->d);
+    if (top < 0) top = 0;
+    if (top > m) top = m;
+    I32 delta = top - dw->scroll, vh = view_h(w);
+    if (delta == 0) return;
+    dw->scroll = top;
+    if (delta >= vh || -delta >= vh) { draw(w); return; }
+    SurfaceDamageFn saved = w->content.damage;
+    w->content.damage = NULL;
+    Surface v = surf_view(&w->content, 0, 0, w->content.w, vh);
+    surf_scroll(&v, 0, 0, v.w, v.h, delta, WIN_PAPER);
+    I32 y0 = delta > 0 ? vh - delta : 0, n = delta > 0 ? delta : -delta;
+    Surface band = surf_view(&v, 0, y0, v.w, n);           // the exposed rows, already paper
+    dd_paint(dw->d, &band, dw->scroll + y0);
+    w->content.damage = saved;
+    desktop_show(w);
+}
+
+static U0 doc_wheel(Window* w, I32 steps) {
+    DdWin* dw = (DdWin*)w->data;
+    scroll_to(w, dw->scroll - steps * DD_WHEEL_STEP);
+}
+
 static Bool doc_key(Window* w, U32 key) {
     DdWin* dw = (DdWin*)w->data;
-    I32 top = dw->scroll, m = max_scroll(w, dw->d);
+    I32 top = dw->scroll;
     switch (key) {
     case WKEY_UP:       top -= DD_LINE_STEP; break;
     case WKEY_DOWN:     top += DD_LINE_STEP; break;
     case WKEY_PAGEUP:   top -= view_h(w); break;
     case WKEY_PAGEDOWN: top += view_h(w); break;
     case WKEY_HOME:     top = 0; break;
-    case WKEY_END:      top = m; break;
+    case WKEY_END:      top = max_scroll(w, dw->d); break;
     default: return TRUE;
     }
-    if (top < 0) top = 0;
-    if (top > m) top = m;
-    if (top != dw->scroll) {
-        dw->scroll = top;
-        draw(w);
-    }
+    scroll_to(w, top);
     return TRUE;
 }
 
@@ -211,6 +234,7 @@ static Window* make_window(Dd* d, const char* dir, const char* label, const char
     w->data = dw;
     w->on_key = doc_key;
     w->on_click = doc_click;
+    w->on_wheel = doc_wheel;
     w->on_close = doc_close;
     w->on_resize = doc_resized;
     relayout(w);

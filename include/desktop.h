@@ -90,6 +90,7 @@ struct Window {
     // The window's program (all optional):
     Bool  (*on_key)(Window* w, U32 key);    // TRUE: taken
     U0    (*on_click)(Window* w, I32 x, I32 y, Bool double_click);   // in the contents
+    U0    (*on_wheel)(Window* w, I32 steps);   // wheel notches over the window: > 0 up (away from the user)
     U0    (*on_close)(Window* w);           // free what `data` holds
     // cols/rows/content changed (content filled with `paper`): redraw, taking
     // what it wants from `old`. Without it the old pixels are kept top-left.
@@ -121,6 +122,7 @@ Bool          desktop_resize(U32 id, U32 cols, U32 rows);   // FALSE if not resi
 Bool          desktop_minimize(U32 id);     // FALSE if there is no such window
 Bool          desktop_restore(U32 id);      // shown again, in front, focused
 U0            desktop_pointer(I32 x, I32 y, U32 buttons);   // from the input driver
+U0            desktop_wheel(I32 x, I32 y, I32 steps);   // to the window under (x, y); none: nothing
 Bool          desktop_key(U32 key);         // TRUE if the focused window's program took it
 U0            desktop_show(Window* w);      // its contents were redrawn: compose them
 U0            desktop_set_title(Window* w, const char* title);

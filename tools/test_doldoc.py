@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-DolDoc document windows (Task 3): boots YesOS Desktop with a display, a
+DolDoc document windows (Tasks 3 and 4): boots YesOS Desktop with a display, a
 virtio keyboard and tablet, puts .DD documents on the RedSea disk and checks
 that they open in windows and are painted as the test paints them. This file
 holds a model of the layout (src/dd_layout.c) and of the painting
@@ -16,8 +16,11 @@ shows sanitised text and an error marker; a click on a checkbox toggles it;
 a click on a tree folds it and unfolds it; `open:OTHER.DD` loads that document
 in the window; `open:../X.DD`, `open:/X.DD`, `open:`, `open:A/B.DD` and `open:..` are
 refused with a visible message and load nothing; an action not available yet
-prints one console line; the keys scroll a long document; closing the window
-gives its memory back. Non-zero exit status on failure.
+prints one console line; the keys and the wheel (three lines a notch, as QEMU's
+tablet sends it) scroll a long document and stop at both ends, a short one does
+not scroll, a window without a wheel handler ignores the wheel; after scrolling
+and after dragging the grip a click hits the entry now under the pointer and the
+old place hits nothing; closing the window gives its memory back. Non-zero exit status on failure.
 """
 import os
 import re
@@ -226,14 +229,15 @@ def paint(entries, img, scroll):
             fill(img, x + e.w - 1, y, 1, e.h, e.fg)
 
 
-def picture(entries, scroll, status):
+def picture(entries, scroll, status, cols=COLS, rows=ROWS):
     """The window's contents: paper, the document in all rows but the last, the status line."""
-    img = np.zeros((ROWS * 16, COLS * 8, 3), np.uint8)
+    img = np.zeros((rows * 16, cols * 8, 3), np.uint8)
     img[:] = ti.rgb(tw.PAPER)
-    height = layout(entries, COLS * 8)
-    paint(entries, img[:VIEW_H], scroll)
-    fill(img, 0, VIEW_H, COLS * 8, 16, ST_BG)
-    string(img, 8, VIEW_H, status[:COLS - 2], ST_FG)
+    height = layout(entries, cols * 8)
+    view_h = (rows - 1) * 16
+    paint(entries, img[:view_h], scroll)
+    fill(img, 0, view_h, cols * 8, 16, ST_BG)
+    string(img, 8, view_h, status[:cols - 2], ST_FG)
     return img, height
 
 
@@ -305,9 +309,36 @@ def bindoc():
     return d, raw
 
 
-def center(e, win):
-    """Screen position of a point inside entry e."""
-    return win.x + tw.B + e.x + 4, win.y + tw.B + tw.T + e.y + 4
+def clickdoc():
+    """A checkbox on line 12 among plain lines: scrolling moves it."""
+    d = Doc()
+    for i in range(12):
+        d.text(f"Line {i}")
+        d.nl()
+    d.cb("Target", 1, False)
+    d.nl()
+    for i in range(40):
+        d.text(f"Below {i}")
+        d.nl()
+    return d
+
+
+def reflowdoc():
+    """Text that wraps differently at other widths, then a checkbox below it."""
+    d = Doc()
+    d.text("".join(str(i % 10) for i in range(150)))
+    d.nl()
+    d.cb("After", 1, False)
+    d.nl()
+    for i in range(30):
+        d.text(f"Tail {i}")
+        d.nl()
+    return d
+
+
+def center(e, win, scroll=0):
+    """Screen position of a point inside entry e, the document scrolled by scroll."""
+    return win.x + tw.B + e.x + 4, win.y + tw.B + tw.T + e.y - scroll + 4
 
 
 def heap_kb(vm):
@@ -338,7 +369,8 @@ def main():
     bd, braw = bindoc()
     files = {"DOC1.DD": d1.src.encode(), "OTHER.DD": o1.src.encode(), "LONG.DD": lg.src.encode(),
              "BIN.DD": braw, "X.DD": b"Not to be loaded.\n",
-             "BIG.DD": b"a" * (256 * 1024 + 1)}
+             "BIG.DD": b"a" * (256 * 1024 + 1), "CLICK.DD": clickdoc().src.encode(),
+             "REFLOW.DD": reflowdoc().src.encode()}
     for name, data in files.items():
         check(redsea_injector.inject_bytes(disk, data, name), f"{name} ({len(data)} bytes) put on the disk")
 
@@ -354,11 +386,17 @@ def main():
             con.content = s.client()
             compare(vm.screendump(shot), tw.compose(W, H, wins, focus, s.ptr), label)
 
-        def docwin(wid, title, entries, scroll, status):
+        def docwin(wid, title, entries, scroll, status, cols=COLS, rows=ROWS):
             pos = windows(vm)
-            win = tw.Win(wid, *pos[wid], COLS, ROWS, title)
-            win.content = picture(entries, scroll, status)[0]
+            win = tw.Win(wid, *pos[wid], cols, rows, title)
+            win.content = picture(entries, scroll, status, cols, rows)[0]
             return win
+
+        def wheel(name, times=1):
+            for _ in range(times):
+                vm.button(name, True)          # as QEMU's tablet delivers a notch
+                vm.button(name, False)
+            time.sleep(0.4)
 
         # a missing file: a clear message, no window
         m = vm.send("doc open /NOPE.DD", 1.5)
@@ -527,9 +565,131 @@ def main():
         view("Home: back to the top")
         st = doc_status(vm)
         check(st is not None and int(st[3]) == 0, f"doc status after Home: scroll 0 ({st})")
+
+        # the wheel: three lines a notch; Up one line; Page Up one view; the clamp at both ends
+        wp = windows(vm)[wid]
+        s.point(wp[0] + tw.B + 200, wp[1] + tw.B + tw.T + 100)
+        wheel("wheel-down")
+        top["v"] = 3 * LINE
+        view("wheel down one notch: 54 px")
+        wheel("wheel-down", 2)
+        top["v"] = 9 * LINE
+        view("wheel down two more notches: 162 px")
+        wheel("wheel-up")
+        top["v"] = 6 * LINE
+        view("wheel up one notch: 108 px")
+        vm.tap("up")
+        top["v"] -= LINE
+        view("Up: one line (18 px)")
+        vm.tap("pgdn")
+        vm.tap("pgup")
+        view("Page Down then Page Up: back where it was")
+        wheel("wheel-up", 5)
+        top["v"] = 0
+        view("wheel up past the top stays at 0")
+        vm.tap("end")
+        top["v"] = height - VIEW_H
+        wheel("wheel-down", 2)
+        view("wheel down at the end stays: no space after the last line")
+        st = doc_status(vm)
+        check(st is not None and int(st[3]) == height - VIEW_H, f"doc status at the end: scroll height - view ({st})")
+        vm.tap("home")
+
+        # a window with no wheel handler on top: the wheel over it does nothing
+        top["v"] = 0
+        m = vm.send("window new 20 6 Plain", 1.5)
+        pid = int(re.search(r"\[WINDOW\] (\d+)", vm.since(m)).group(1))
+        pos = windows(vm)
+        plain = tw.Win(pid, *pos[pid], 20, 6, "Plain")
+        s.point(plain.x + tw.B + 40, plain.y + tw.B + tw.T + 40)
+        wheel("wheel-down", 3)
+        screen([con, docwin(wid, "LONG.DD", lg.e, 0, "/LONG.DD"), plain], pid,
+               "wheel over a window without a handler: it and the document below stay as they were")
+        st = doc_status(vm)
+        check(st is not None and int(st[3]) == 0, f"the document below did not scroll ({st})")
+        vm.send(f"window close {pid}", 1)
+
+        # grow the window with the document at its end: the scroll is clamped to the new view
+        wp = windows(vm)[wid]
+        vm.tap("end")
+        gx, gy = wp[0] + tw.B + COLS * 8 + tw.B - 6, wp[1] + tw.B + tw.T + ROWS * 16 + tw.B - 6
+        s.drag(gx, gy, gx, gy + 96)
+        top2 = height - (ROWS + 6 - 1) * 16
+        win = docwin(wid, "LONG.DD", lg.e, top2, "/LONG.DD", COLS, ROWS + 6)
+        screen([con, win], wid, "window grown by 6 rows at the end: scroll clamped, no blank space after the last line")
+        st = doc_status(vm)
+        check(st is not None and int(st[3]) == top2, f"doc status after growing: scroll {top2} ({st})")
         vm.send(f"window close {wid}", 1)
         after = heap_kb(vm)
         check(abs(after - base) <= 8, f"closing the window frees the document ({base} KB before, {after} KB after)")
+
+        # a document shorter than the window does not scroll
+        m = vm.send("doc open /OTHER.DD", 1.5)
+        wid = int(re.search(r"\[DOC\] window (\d+)", vm.since(m)).group(1))
+        wp = windows(vm)[wid]
+        s.point(wp[0] + tw.B + 200, wp[1] + tw.B + tw.T + 300)
+        for k in ("pgdn", "end", "down"):
+            vm.tap(k)
+        wheel("wheel-down", 2)
+        screen([con, docwin(wid, "OTHER.DD", o1.e, 0, "/OTHER.DD")], wid,
+               "a document shorter than the window: keys and wheel leave it at the top")
+        st = doc_status(vm)
+        check(st is not None and int(st[3]) == 0, f"doc status of the short document: scroll 0 ({st})")
+        vm.send(f"window close {wid}", 1)
+
+        # after scrolling, a click hits the entry now under the pointer; the old place hits nothing
+        ck = clickdoc()
+        m = vm.send("doc open /CLICK.DD", 1.5)
+        wid = int(re.search(r"\[DOC\] window (\d+)", vm.since(m)).group(1))
+        layout(ck.e, COLS * 8)
+        cbe = next(e for e in ck.e if e.kind == "CHECK")
+        wp = windows(vm)[wid]
+        s.point(wp[0] + tw.B + 400, wp[1] + tw.B + tw.T + 300)
+        wheel("wheel-down", 3)
+        w2 = docwin(wid, "CLICK.DD", ck.e, 3 * LINE * 3, "/CLICK.DD")
+        screen([con, w2], wid, "click document scrolled by three notches (162 px)")
+        s.point(*center(cbe, w2, 0))
+        vm.button("left", True)
+        vm.button("left", False)
+        time.sleep(0.5)
+        screen([con, docwin(wid, "CLICK.DD", ck.e, 162, "/CLICK.DD")], wid,
+               "after scrolling, a click where the checkbox was does not toggle it")
+        s.point(*center(cbe, w2, 162))
+        vm.button("left", True)
+        vm.button("left", False)
+        time.sleep(0.5)
+        cbe.checked = True
+        screen([con, docwin(wid, "CLICK.DD", ck.e, 162, "/CLICK.DD")], wid,
+               "after scrolling, a click on the checkbox's new place toggles it")
+        vm.send(f"window close {wid}", 1)
+
+        # drag the grip: the text reflows to the model, and clicks follow the new layout
+        rf = reflowdoc()
+        m = vm.send("doc open /REFLOW.DD", 1.5)
+        wid = int(re.search(r"\[DOC\] window (\d+)", vm.since(m)).group(1))
+        layout(rf.e, COLS * 8)
+        cbe = next(e for e in rf.e if e.kind == "CHECK")
+        old_at = center(cbe, docwin(wid, "REFLOW.DD", rf.e, 0, "/REFLOW.DD"))
+        wp = windows(vm)[wid]
+        gx, gy = wp[0] + tw.B + COLS * 8 + tw.B - 6, wp[1] + tw.B + tw.T + ROWS * 16 + tw.B - 6
+        s.drag(gx, gy, gx - 336, gy)
+        w3 = docwin(wid, "REFLOW.DD", rf.e, 0, "/REFLOW.DD", 30, ROWS)
+        screen([con, w3], wid, "grip dragged to 30 columns: the text reflows as the model lays it out")
+        layout(rf.e, 30 * 8)
+        s.point(*old_at)
+        vm.button("left", True)
+        vm.button("left", False)
+        time.sleep(0.5)
+        screen([con, docwin(wid, "REFLOW.DD", rf.e, 0, "/REFLOW.DD", 30, ROWS)], wid,
+               "after resizing, a click where the checkbox was does not toggle it")
+        s.point(*center(cbe, w3))
+        vm.button("left", True)
+        vm.button("left", False)
+        time.sleep(0.5)
+        cbe.checked = True
+        screen([con, docwin(wid, "REFLOW.DD", rf.e, 0, "/REFLOW.DD", 30, ROWS)], wid,
+               "after resizing, a click on the checkbox's new place toggles it")
+        vm.send(f"window close {wid}", 1)
 
         # a binary file: no crash, sanitised text and an error marker; the console still answers
         m = vm.send("doc open /BIN.DD", 1.5)

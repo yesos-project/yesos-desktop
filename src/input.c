@@ -334,7 +334,11 @@ static U0 handle_event(Device* dev, const struct input_event* ev) {
         if (ev->code == BTN_LEFT || ev->code == BTN_RIGHT || ev->code == BTN_MIDDLE) {
             button(ev->code - BTN_LEFT, ev->value != 0);
         } else if (ev->code == BTN_GEAR_UP || ev->code == BTN_GEAR_DOWN) {
-            if (ev->value) g.wheel += ev->code == BTN_GEAR_UP ? 1 : -1;
+            if (ev->value) {
+                I32 n = ev->code == BTN_GEAR_UP ? 1 : -1;
+                g.wheel += n;
+                desktop_wheel(g.x, g.y, n);
+            }
         } else if (ev->value) {
             key_press(ev->code);                    // 1 press, 2 auto-repeat
         } else {
@@ -348,7 +352,10 @@ static U0 handle_event(Device* dev, const struct input_event* ev) {
         I32 v = (I32)ev->value;
         if (ev->code == REL_X) pointer_to(g.x + v, g.y);
         else if (ev->code == REL_Y) pointer_to(g.x, g.y + v);
-        else if (ev->code == REL_WHEEL) g.wheel += v;
+        else if (ev->code == REL_WHEEL) {
+            g.wheel += v;
+            desktop_wheel(g.x, g.y, v);
+        }
     } else if (ev->type == EV_SYN && ev->code == SYN_REPORT && dev->moved) {
         I32 w, h;
         screen_size(&w, &h);

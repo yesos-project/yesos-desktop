@@ -64,13 +64,22 @@ I32 surf_text(Surface* s, I32 x, I32 y, const char* t, U32 fg) {
 U0 surf_scroll(Surface* s, I32 x, I32 y, I32 w, I32 h, I32 dy, U32 bg) {
     if (!clip(s, &x, &y, &w, &h)) return;
     if (dy > h) dy = h;
-    for (I32 r = 0; r + dy < h; r++) {                    // top to bottom: the source is below
-        U32* dst = s->px + (U64)(y + r) * s->pitch + x;
-        ym_memcpy(dst, dst + (U64)dy * s->pitch, (U64)w * 4);      // different rows: no overlap
+    if (dy < -h) dy = -h;
+    if (dy >= 0) {
+        for (I32 r = 0; r + dy < h; r++) {                // top to bottom: the source is below
+            U32* dst = s->px + (U64)(y + r) * s->pitch + x;
+            ym_memcpy(dst, dst + (U64)dy * s->pitch, (U64)w * 4);      // different rows: no overlap
+        }
+    } else {
+        for (I32 r = h - 1; r + dy >= 0; r--) {           // bottom to top: the source is above
+            U32* dst = s->px + (U64)(y + r) * s->pitch + x;
+            ym_memcpy(dst, dst + (I64)dy * s->pitch, (U64)w * 4);
+        }
     }
     SurfaceDamageFn d = s->damage;                        // one report for the whole move
     s->damage = 0;
-    surf_fill(s, x, y + h - dy, w, dy, bg);
+    if (dy >= 0) surf_fill(s, x, y + h - dy, w, dy, bg);
+    else surf_fill(s, x, y, w, -dy, bg);
     s->damage = d;
     damaged(s, x, y, w, h);
 }

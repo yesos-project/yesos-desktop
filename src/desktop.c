@@ -513,6 +513,13 @@ U0 desktop_pointer(I32 x, I32 y, U32 buttons) {
     }
 }
 
+// The wheel turned over (x, y): the window under the pointer, if it has a program for it.
+U0 desktop_wheel(I32 x, I32 y, I32 steps) {
+    if (!g.on || steps == 0) return;
+    Window* w = window_at(x, y);
+    if (w && w->on_wheel) w->on_wheel(w, steps);
+}
+
 // ---- console: `desktop`, `window` -----------------------------------------------------
 
 static const char* next_word(const char* p) {
