@@ -2,6 +2,8 @@
 #define DOLDOC_H
 
 #include "types.h"
+#include "surface.h"
+#include "desktop.h"
 
 // DolDoc documents: text with $$TAG,args$$ markup, parsed to a list of
 // entries (src/dd_parse.c), laid out by src/dd_layout.c; paint comes later. The source is untrusted: every size is bounded and a bad tag
@@ -66,5 +68,29 @@ DdEntry* dd_hit(Dd* d, I32 x, I32 y);
 // Flips a tree (folded or not) or a checkbox. TRUE if the layout must run
 // again (a tree); FALSE for a checkbox, another kind, or an entry not of d.
 Bool dd_toggle(Dd* d, DdEntry* e);
+
+// Draws the entries onto s, the document scrolled up by scroll_y pixels (the
+// caller clears s first and runs dd_layout). Kinds: text in its colour; a
+// button with a bevel; a link underlined; a checkbox as "[X] " or "[ ] " and
+// a tree as "[-] " or "[+] " before the text; a sprite as an outline of its
+// size until sprites are drawn; an error in dark red. VAL, BAR and LIST
+// paint nothing yet. Wide TEXT and ERROR break at w / 8 characters as the
+// layout made them; wide buttons, links and checkboxes are cut by s.
+U0 dd_paint(Dd* d, Surface* s, I32 scroll_y);
+
+// Document windows (src/dd_window.c): 72 x 24 characters, resizable, the
+// last row a status line. The window owns the Dd and frees it on close.
+// Up/Down scroll a line, PageUp/PageDown a view, Home/End the ends. A click
+// on a checkbox flips it, on a tree folds it, on a button or link runs its
+// action: `open:NAME` loads NAME from the document's folder in the same
+// window (a plain name only: no '/', no "..", not empty; refused with a
+// message in the status line and on the console), any other action prints a
+// console line and does nothing yet. NULL (and why) if the file cannot be
+// read, is over DD_MAX_SOURCE, or there is no memory or window.
+Window* dd_open(const char* path, char* why, U32 why_max);
+// src need not outlive the call. base_dir (NULL: none, so open: is refused)
+// is the folder `open:` names are looked up in.
+Window* dd_open_source(const char* src, size_t len, const char* base_dir, const char* title);
+U0      dd_shell_register(U0);              // doc open <file.DD>, doc status
 
 #endif // DOLDOC_H

@@ -11,8 +11,9 @@
 // click opens, Backspace goes up. A directory is entered, a .wav file is
 // played in the background (the desktop keeps working, the status line
 // says when it has ended), a .HQ file runs as an app in an isolated cell
-// (src/apps.c), any other file is shown in a viewer window if
-// it is text (no NUL byte, at most FILES_VIEW_MAX bytes).
+// (src/apps.c), a .DD file opens as a DolDoc document in a window of its own
+// (src/dd_window.c, painted by src/dd_paint.c), any other file is shown in a
+// viewer window if it is text (no NUL byte, at most FILES_VIEW_MAX bytes).
 // F5 copies a file, F2 renames it (on the RedSea disk: a second name for
 // the data, then the old one removed), Delete deletes a file or an empty
 // folder after Enter, F7 makes a folder; the name is typed in the status

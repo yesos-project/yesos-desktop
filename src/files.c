@@ -4,6 +4,7 @@
 
 #include "files.h"
 #include "apps.h"
+#include "doldoc.h"
 #include "desktop.h"
 #include "surface.h"
 #include "hda.h"
@@ -193,6 +194,13 @@ static U0 browser_open(Window* w) {
         if (!apps_run(p, why, sizeof(why))) ksnprintf(b->msg, sizeof(b->msg), "%s: %s", e->name, why);
         else ksnprintf(b->msg, sizeof(b->msg), "Running %s in a cell", e->name);
         browser_draw(w);
+    } else if (ends_with(e->name, ".dd")) {
+        // A DolDoc document: shown painted, in a window of its own.
+        char why[64];
+        if (!dd_open(p, why, sizeof(why))) {
+            ksnprintf(b->msg, sizeof(b->msg), "%s: %s", e->name, why);
+            browser_draw(w);
+        }
     } else {
         char why[64];
         if (!viewer_open(p, e->name, why, sizeof(why))) {

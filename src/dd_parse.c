@@ -11,7 +11,8 @@
 #include "memory.h"
 
 // Colours: the lab's COLOR_* values (yesos-lab/include/graphics.h)
-#define DD_C_DEFAULT  0x00FFFF55   // the lab's doc->default_fg: COLOR_YELLOW
+#define DD_C_DEFAULT  0x00202020   // FILES_TEXT: readable on the desktop's light paper (the lab's was yellow on dark)
+#define DD_C_LINK     0x001A4FA0   // a link: dark blue, readable on the paper
 #define DD_C_BLACK    0x00000000
 #define DD_C_GRAY     0x00AAAAAA   // COLOR_LIGHT_GRAY
 #define DD_C_RED      0x00FF5555   // COLOR_LIGHT_RED
@@ -202,7 +203,7 @@ static Bool do_tag(Parser* p, const char* t, size_t len) {
     if (StrCmp(name, "BT") == 0 || StrCmp(name, "LK") == 0) {
         Bool button = name[0] == 'B';
         if (!str_arg(&c, s1, DD_TEXT_MAX) || !comma(&c) || !str_arg(&c, s2, DD_ACTION_MAX - 1) || !at_end(&c)) return FALSE;
-        e = add(p, button ? DD_BUTTON : DD_LINK, button ? DD_C_BLACK : DD_C_CYAN, button ? DD_C_GRAY : 0);
+        e = add(p, button ? DD_BUTTON : DD_LINK, button ? DD_C_BLACK : DD_C_LINK, button ? DD_C_GRAY : 0);
         if (e) {
             set_text(e, s1);
             for (U32 i = 0; (e->action[i] = s2[i]) != 0; i++) {}
@@ -216,13 +217,13 @@ static Bool do_tag(Parser* p, const char* t, size_t len) {
             if (!comma(&c) || c.e - c.p != 1 || (*c.p != '0' && *c.p != '1')) return FALSE;
             on = *c.p == '1';
         }
-        e = add(p, DD_CHECK, DD_C_WHITE, 0);
+        e = add(p, DD_CHECK, p->fg, 0);
         if (e) { set_text(e, s1); e->num = n1; e->checked = on; }
         return TRUE;
     }
     if (StrCmp(name, "TR") == 0) {
         if (!str_arg(&c, s1, DD_TEXT_MAX) || !at_end(&c)) return FALSE;
-        e = add(p, DD_TREE, DD_C_YELLOW, 0);
+        e = add(p, DD_TREE, p->fg, 0);
         if (e) set_text(e, s1);
         return TRUE;
     }

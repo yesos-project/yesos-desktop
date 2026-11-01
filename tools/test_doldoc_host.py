@@ -354,6 +354,10 @@ def main():
     d = parse("$$RED$$a$$WHITE$$b")
     check([e.kind for e in d.entries] == ["TEXT", "TEXT"] and d.entries[0].fg != d.entries[1].fg
           and d.entries[0].fg == 0x00FF5555 and d.entries[1].fg == 0x00FFFFFF, "colour tags change fg between texts")
+    check(entry("x").fg == 0x00202020, "default text colour is the file browser's dark grey (readable on the paper)")
+    check(entry('$$LK,"l","a"$$').fg == 0x001A4FA0 and entry('$$CB,"c",1$$').fg == 0x00202020
+          and entry('$$TR,"t"$$').fg == 0x00202020, "link, checkbox and tree default colours are readable on the paper")
+    check(entry('$$MAGENTA$$$$CB,"c",1$$').fg == 0x00FF55FF, "checkbox takes the current colour tag")
     e = entry('$$BT,"Go","open:A.DD"$$')
     check((e.kind, e.text, e.action) == ("BUTTON", "Go", "open:A.DD"), "BT: label and action")
     e = entry('$$LK,"Docs","open:B.DD"$$')

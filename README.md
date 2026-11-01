@@ -39,6 +39,7 @@ own tests.
 | **File browser** on the RedSea disk: open, play, view; copy, rename, delete, new folder | `src/files.c` |
 | **Text viewer**: UTF-8, tabs, scrolling | `src/files.c` |
 | **Apps in windows**: HolyQ programs run in an isolated PMP cell, each in its own window, with keys and pointer through `input()` | `src/apps.c` |
+| **DolDoc documents** (`.DD`): text with `$$TAG$$` markup (colours, buttons, links, checkboxes, trees, sprite boxes, error markers) parsed to a bounded list of entries, laid out, painted and shown in a scrollable window; `open:NAME` loads a document of the same folder. Values, bars, lists and sprites come later | `src/dd_parse.c`, `src/dd_layout.c`, `src/dd_paint.c`, `src/dd_window.c` |
 | **HD Audio**: tones, WAV files bit for bit, other rates resampled to the codec's, playback in the background | `src/hda.c`, `src/wav.c`, `src/audio_shell.c` |
 | **Keyboard and tablet** (virtio): US and Spanish layouts with dead keys, a pointer | `src/input.c` |
 | **Console on the screen**: in its window or the whole screen, with line editing and history | `src/terminal.c` |
@@ -142,9 +143,23 @@ Desktop     desktop [status]   desktop on   desktop off   desktop move <x> <y>  
   is not deleted (RedSea would leave its files behind).
 - The **viewer** shows the lines cut at its width, tabs to 8 columns,
   control characters as `?`; the arrows, Page Up/Down, Home and End scroll.
+- **Enter on a `.DD` file** (or `doc open <file.DD>`) opens a **DolDoc
+  document** in a window of 72 x 24 characters, the last row a status line.
+  Text in its colour (dark grey by default, readable on the paper), buttons
+  with a bevel, underlined links, `[X]`/`[ ]` checkboxes (a click flips
+  them), `[-]`/`[+]` trees (a click folds them), a box outline where a
+  sprite will be, a bad tag as a red `[bad tag: ...]`. A text wider than the
+  window breaks by character. The arrows, Page Up/Down, Home and End
+  scroll. A button or link with `open:NAME` loads `NAME` from the
+  document's folder in the same window; only a plain name is accepted (no
+  `/`, no `..`, not empty), anything else is refused with a message in the
+  status line and on the console. Other actions print one console line and
+  do nothing yet. A binary file shows its text with `?` and error markers;
+  a file over 256 KiB is refused with the reason.
 
 ```text
 Files       files [path]   files list
+Documents   doc open <file.DD>   doc status
             in the browser: F5 copy  F2 rename  Delete delete  F7 new folder  Esc cancel
 ```
 
@@ -295,6 +310,7 @@ the newer suites, faults were put in on purpose to see them caught (below).
 | `test_fileops.py` | 24 | copy, rename, delete, new folder, every refusal, fsck, the disk after a reboot |
 | `test_resize.py` | 13 | the console shrunk and grown (by its grip) with its text kept, a plain window grown and clamped, the browser re-laid out, an app's window fixed; pixel for pixel |
 | `test_taskbar.py` | 14 | the task bar's buttons; minimise from the title bar and from the bar, restore, focus to the window below, presses where a minimised window was; pixel for pixel |
+| `test_doldoc.py` | 40 | DolDoc windows pixel for pixel against a model of the layout and painting: `doc open` and Enter in the browser, checkbox and tree clicks, `open:` loading and its refusals (`..`, `/`, empty, sub-folders), scrolling, a binary file, memory given back on close |
 | `test_apps.py` | 16 | apps in cells: input events exactly, the window pixel for pixel, the console free while an app sleeps, close stops it, the PMP stops a hostile app |
 
 <details>
