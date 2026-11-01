@@ -13,6 +13,12 @@
 //       Rows past the end must return 0 so a caller can find the end.
 //   act(arg): runs the action; arg is never NULL ("" for none).
 //
+// An item whose name ends with ':' (and has more than that) is a prefix item:
+// svc_find and svc_act match any name that starts with it (after the exact
+// names), and svc_act hands act() what follows the prefix, in place of the
+// caller's arg. Only registered items are looked at, SVC_MAX_ITEMS at most.
+// The action decides what the rest of the name may be.
+//
 // The tables must outlive the program (static const). Version 1 holds at most
 // SVC_MAX_ITEMS items in all.
 

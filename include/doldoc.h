@@ -173,6 +173,7 @@ Window* dd_open(const char* path, char* why, U32 why_max);
 // src need not outlive the call. base_dir (NULL: none, so open: is refused)
 // is the folder `open:` names are looked up in.
 Window* dd_open_source(const char* src, size_t len, const char* base_dir, const char* title);
+Bool    dd_plain_name(const char* name);    // the rule open: applies; the launcher applies it to app names too
 U0      dd_shell_register(U0);              // doc open <file.DD>, doc status, doc set <name> <value>
 
 // Live elements (VAL, BAR, LIST): a document window finds each one's service

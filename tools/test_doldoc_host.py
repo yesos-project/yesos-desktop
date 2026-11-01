@@ -436,6 +436,10 @@ long long ksnprintf(char* buf, size_t max, const char* fmt, ...) {
 }
 char*  StrNCpy(char* d, const char* s, size_t n) { return strncpy(d, s, n); }
 size_t StrLen(const char* s) { return strlen(s); }
+int    StrNCmp(const char* a, const char* b, size_t n) { return strncmp(a, b, n); }
+/* the `svc` console command and its registration (svc.c since the audio services): nothing to run on the host */
+void   shell_register(const void* ext) { (void)ext; }
+long long shell_is_prefix(const char* prefix, const char* s) { return strncmp(s, prefix, strlen(prefix)) == 0; }
 
 static char s_arg[64];
 static void act_rec(const char* arg) { snprintf(s_arg, sizeof s_arg, "%s", arg); }

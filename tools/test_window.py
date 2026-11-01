@@ -36,6 +36,13 @@ TITLE = "YesOS Console"
 TITLE_OFF_BG, TITLE_OFF_FG, CLOSE_RGB, PAPER, CLOSE = 0x5B6878, 0xC8CCD0, 0xC04040, 0xF4F1E8, 14
 MIN_RGB, TASKBAR_H, TASKBAR_BG, TASK_BTN_W, TASK_BTN_H, TASK_GAP = 0x6A7A8A, 24, 0x14283C, 150, 20, 4
 TASK_ON_BG, TASK_BG, TASK_MIN_BG, TASK_TEXT, TASK_MIN_TEXT = 0x2B4C7E, 0x3A4A5C, 0x24303C, 0xFFFFFF, 0x8899AA
+START_BTN_W, START_BG = 64, 0x2E6B45
+TASK_X0 = TASK_GAP + START_BTN_W + TASK_GAP     # the window buttons start after the Start button
+
+
+def task_btn_w(screen_w, n):
+    """desktop.c task_btn_w: the width of a window button when n windows are open."""
+    return min(TASK_BTN_W, (screen_w - START_BTN_W - 2 * TASK_GAP) // n - TASK_GAP) if n else TASK_BTN_W
 
 
 def min_box(img, X, Y, W_, closable):
@@ -54,10 +61,13 @@ def taskbar(img, wins, focus):
     shown = [x for x in wins if not getattr(x, "minimized", False)]
     front = shown[-1] if shown else None
     order = sorted(wins, key=lambda x: x.id)
-    bw = min(TASK_BTN_W, (w - TASK_GAP) // len(order) - TASK_GAP) if order else TASK_BTN_W
+    bw = task_btn_w(w, len(order))
     by = uh + (TASKBAR_H - TASK_BTN_H) // 2
+    img[by:by + TASK_BTN_H, TASK_GAP:TASK_GAP + START_BTN_W] = ti.rgb(START_BG)      # Start, its label centred
+    for i, ch in enumerate("Start"):
+        put_glyph(img, TASK_GAP + (START_BTN_W - 40) // 2 + 8 * i, by + 2, ord(ch), TASK_TEXT)
     for k, win in enumerate(order):
-        bx = TASK_GAP + k * (bw + TASK_GAP)
+        bx = TASK_X0 + k * (bw + TASK_GAP)
         mini = getattr(win, "minimized", False)
         on = not mini and win is front and win.id == focus
         img[by:by + TASK_BTN_H, bx:bx + bw] = ti.rgb(TASK_MIN_BG if mini else TASK_ON_BG if on else TASK_BG)

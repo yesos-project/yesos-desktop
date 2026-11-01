@@ -16,6 +16,7 @@
 #include "apps.h"
 #include "doldoc.h"
 #include "svc.h"
+#include "launcher.h"
 
 const char* const PRODUCT_NAME = "YesOS Desktop";
 
@@ -37,6 +38,9 @@ U0 product_init(U0) {
     svc_files_register();
     dd_shell_register();
     apps_init();
+    launcher_init();
+    launcher_seed();                    // /APPS on the first boot (the disk is mounted by now)
+    launcher_scan();                    // and the first report of what is there
     input_init();
     input_shell_register();
 }

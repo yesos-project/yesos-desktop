@@ -17,7 +17,7 @@
 // contents: dragging it (or `window size`) changes its size in whole
 // characters; the pixels that still fit are kept and its program re-lays
 // itself out (on_resize). The box left of the close box minimises a window;
-// the task bar along the bottom of the screen has a button for every window
+// the task bar along the bottom of the screen has a Start button at its left and a button for every window
 // (in the order they were opened): a press restores a minimised window,
 // minimises the focused one, or brings another to the front. Windows never
 // cover the task bar.
@@ -52,6 +52,8 @@
 #define TASK_MIN_BG         0x24303C        // a minimised window's button
 #define TASK_TEXT           0xFFFFFF
 #define TASK_MIN_TEXT       0x8899AA
+#define START_BTN_W         64              // the Start button, at the left of the task bar
+#define START_BG            0x2E6B45
 #define WIN_MIN_COLS        16
 #define WIN_MIN_ROWS        3
 
@@ -127,6 +129,9 @@ Bool          desktop_key(U32 key);         // TRUE if the focused window's prog
 U0            desktop_show(Window* w);      // its contents were redrawn: compose them
 U0            desktop_show_rect(Window* w, I32 x, I32 y, I32 rw, I32 rh);   // only that part of its contents (clipped to them)
 U0            desktop_set_title(Window* w, const char* title);
+// Called when the Start button is pressed (NULL: nothing happens). Set by whatever
+// provides the menu; the desktop does not know what it is.
+extern U0   (*desktop_on_start)(U0);
 U0            desktop_shell_register(U0);
 
 #endif // DESKTOP_H

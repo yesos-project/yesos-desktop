@@ -97,12 +97,19 @@ const SvcItem* svc_find(const char* name) {
     if (!name) return NULL;
     for (U32 i = 0; i < s_count; i++) if (StrCmp(s_item[i]->name, name) == 0) return s_item[i];
     Slot* s = slot_named(name);
-    return s ? &s->item : NULL;
+    if (s) return &s->item;
+    for (U32 i = 0; i < s_count; i++) {                    // a prefix item: its name ends with ':'
+        size_t l = StrLen(s_item[i]->name);
+        if (l > 1 && s_item[i]->name[l - 1] == ':' && StrNCmp(name, s_item[i]->name, l) == 0) return s_item[i];
+    }
+    return NULL;
 }
 
 Bool svc_act(const char* action, const char* arg) {
     const SvcItem* it = svc_find(action);
     if (!it || !it->act) return FALSE;
+    size_t l = StrLen(it->name);
+    if (l > 1 && it->name[l - 1] == ':') arg = action + l;   // what follows the prefix is the argument
     it->act(arg ? arg : "");
     return TRUE;
 }

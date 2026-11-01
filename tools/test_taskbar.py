@@ -41,8 +41,12 @@ def compare(img, want, label):
 
 
 def button(k, n):
-    bw = min(tw.TASK_BTN_W, (W - tw.TASK_GAP) // n - tw.TASK_GAP)
-    return tw.TASK_GAP + k * (bw + tw.TASK_GAP) + bw // 2, H - tw.TASKBAR_H + tw.TASKBAR_H // 2
+    bw = tw.task_btn_w(W, n)
+    return tw.TASK_X0 + k * (bw + tw.TASK_GAP) + bw // 2, H - tw.TASKBAR_H + tw.TASKBAR_H // 2
+
+
+def start_button():
+    return tw.TASK_GAP + tw.START_BTN_W // 2, H - tw.TASKBAR_H + tw.TASKBAR_H // 2
 
 
 def min_box(win):

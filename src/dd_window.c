@@ -247,7 +247,8 @@ static Bool list_click(Window* w, I32 x, I32 y) {
 
 // ---- actions ----------------------------------------------------------------------------
 
-static Bool plain_name(const char* n) {
+// A file name that stays in the folder it is looked up in: not empty, no '/', no "..".
+Bool dd_plain_name(const char* n) {
     if (!*n) return FALSE;
     for (const char* p = n; *p; p++) {
         if (*p == '/') return FALSE;
@@ -265,7 +266,7 @@ static U0 refuse(Window* w, const char* target) {
 
 static U0 open_name(Window* w, const char* name) {
     DdWin* dw = (DdWin*)w->data;
-    if (!dw->dir[0] || !plain_name(name)) { refuse(w, name); return; }
+    if (!dw->dir[0] || !dd_plain_name(name)) { refuse(w, name); return; }
     char path[VFS_MAX_PATH], why[64];
     if (StrCmp(dw->dir, "/") == 0) ksnprintf(path, sizeof(path), "/%s", name);
     else ksnprintf(path, sizeof(path), "%s/%s", dw->dir, name);

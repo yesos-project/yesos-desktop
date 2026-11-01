@@ -12,6 +12,8 @@
 #include "timer.h"
 #include "yesmath.h"
 
+U0 (*desktop_on_start)(U0);
+
 static DesktopState g;
 static Window s_win[WIN_MAX];
 static U32    s_z[WIN_MAX];                 // indices into s_win, bottom to top
@@ -89,9 +91,12 @@ static U32 by_id(Window** out) {
     return n;
 }
 
+// Where the window buttons start: after the Start button.
+#define TASK_X0 (TASK_GAP + START_BTN_W + TASK_GAP)
+
 static I32 task_btn_w(U32 n) {
     DisplayState* d = display_state();
-    I32 bw = n ? ((I32)d->width - TASK_GAP) / (I32)n - TASK_GAP : TASK_BTN_W;
+    I32 bw = n ? ((I32)d->width - START_BTN_W - 2 * TASK_GAP) / (I32)n - TASK_GAP : TASK_BTN_W;
     return bw < TASK_BTN_W ? bw : TASK_BTN_W;
 }
 
@@ -101,13 +106,21 @@ static U0 draw_taskbar(Surface* v, I32 rx, I32 ry) {
     I32 ty = usable_h() - ry;
     if (ty >= v->h || ty + TASKBAR_H <= 0) return;
     surf_fill(v, -rx, ty, (I32)d->width, TASKBAR_H, TASKBAR_BG);
+    {                                               // Start
+        I32 sx = TASK_GAP - rx, sy = ty + (TASKBAR_H - TASK_BTN_H) / 2;
+        const char* t = "Start";
+        surf_fill(v, sx, sy, START_BTN_W, TASK_BTN_H, START_BG);
+        I32 tx = sx + (START_BTN_W - 5 * FONT_WIDTH) / 2;
+        for (; *t; t++, tx += FONT_WIDTH)
+            surf_glyph(v, tx, sy + (TASK_BTN_H - FONT_HEIGHT) / 2, (U32)(U8)*t, TASK_TEXT, 0, FALSE);
+    }
     Window* list[WIN_MAX];
     U32 n = by_id(list);
     I32 bw = task_btn_w(n);
     Window* front = top_shown();
     for (U32 k = 0; k < n; k++) {
         Window* w = list[k];
-        I32 bx = TASK_GAP + (I32)k * (bw + TASK_GAP) - rx, by = ty + (TASKBAR_H - TASK_BTN_H) / 2;
+        I32 bx = TASK_X0 + (I32)k * (bw + TASK_GAP) - rx, by = ty + (TASKBAR_H - TASK_BTN_H) / 2;
         Bool on = !w->minimized && w == front && w->id == g.focus;
         surf_fill(v, bx, by, bw, TASK_BTN_H, w->minimized ? TASK_MIN_BG : on ? TASK_ON_BG : TASK_BG);
         const char* t = w->title;
@@ -118,6 +131,11 @@ static U0 draw_taskbar(Surface* v, I32 rx, I32 ry) {
     }
 }
 
+static Bool start_at(I32 x, I32 y) {
+    I32 by = usable_h() + (TASKBAR_H - TASK_BTN_H) / 2;
+    return y >= by && y < by + TASK_BTN_H && x >= TASK_GAP && x < TASK_GAP + START_BTN_W;
+}
+
 static Window* task_at(I32 x, I32 y) {
     if (y < usable_h()) return NULL;
     Window* list[WIN_MAX];
@@ -125,7 +143,7 @@ static Window* task_at(I32 x, I32 y) {
     I32 bw = task_btn_w(n), by = usable_h() + (TASKBAR_H - TASK_BTN_H) / 2;
     if (y < by || y >= by + TASK_BTN_H) return NULL;
     for (U32 k = 0; k < n; k++) {
-        I32 bx = TASK_GAP + (I32)k * (bw + TASK_GAP);
+        I32 bx = TASK_X0 + (I32)k * (bw + TASK_GAP);
         if (x >= bx && x < bx + bw) return list[k];
     }
     return NULL;
@@ -463,6 +481,10 @@ U0 desktop_pointer(I32 x, I32 y, U32 buttons) {
     if (!g.on) return;
     if (left && !was) {
         if (y >= usable_h()) {                      // the task bar
+            if (start_at(x, y)) {
+                if (desktop_on_start) desktop_on_start();
+                return;
+            }
             Window* t = task_at(x, y);
             if (!t) return;
             if (t->minimized) desktop_restore(t->id);
