@@ -23,7 +23,10 @@ Checks, in this order:
    it is skipped and the next one plays; the last track ending returns the state
    to stopped with no title;
  * dragging the window while a track plays leaves the underruns at 0 (the
-   figure is QEMU's HD Audio model, not real hardware).
+   figure is QEMU's HD Audio model, not real hardware);
+ * Play with the paused track's row selected resumes it, another row plays that row;
+ * a third boot, one hart under -icount: a document of 4 000 lists of 1 024 rows costs at most
+   POLL_LIMIT instructions a pass, and a /MUSIC over 128 entries is reported once.
 Non-zero exit status on failure.
 """
 import os
@@ -211,8 +214,8 @@ def existing_disk_procedure(tmpdir):
     doc = os.path.join(tmpdir, "PLAYER.DD")
     out = subprocess.run([sys.executable, os.path.join(HERE, "test_player.py"), "--print-document"], capture_output=True, text=True)
     open(doc, "w").write(out.stdout)
-    check(out.stdout == c_document(os.path.join(ROOT, "src", "launcher_apps.c")) and out.stdout.startswith('$$APP,"Player",9$$'),
-          "test_player.py --print-document prints the text of the PLAYER entry")
+    check(out.stdout == '$$APP,"Player",9$$' + player_doc().src,
+          "test_player.py --print-document prints the document built from the grammar")
     inj = os.path.join(ROOT, "core", "tools", "redsea_injector.py")
     r = subprocess.run([sys.executable, inj, disk, "inject", doc, "APPS/PLAYER/APP.DD"], capture_output=True, text=True)
     check(r.returncode == 0, "redsea_injector.py inject PLAYER.DD APPS/PLAYER/APP.DD")
@@ -225,6 +228,39 @@ def existing_disk_procedure(tmpdir):
         check('  PLAYER  "Player"' in got and '  ABOUT  "My About"' in got and "2 app(s)" in got, "after the injection the Player is listed")
         got = vm.since(vm.send("apps run PLAYER", 2.5))
         check("[LAUNCHER] PLAYER in window" in got, "and it opens")
+    finally:
+        vm.stop()
+
+
+# One idle pass over a hostile document, in retired instructions: 4 000 LISTs of 1 024 rows over the
+# longest listing there can be. Before the cap this cost 614 570 215 (64 tracks).
+POLL_LIMIT = 800000
+
+
+def poll_bound(tmpdir):
+    import bench_idle
+    disk = os.path.join(tmpdir, "flood.img")
+    shutil.copyfile(harness.SRC_DISK, disk)
+    wav = ta.wav_bytes(RATE, 2, track(1, 3)[:4800])
+    for i in range(132):
+        if not redsea_injector.inject_bytes(disk, wav, f"MUSIC/TRACK{i:03d}_LONGER_NAME.WAV"):
+            check(False, f"track {i} injected")
+            return
+    flood = b'$$APP,"F",1$$\n' + b'$$LIST,"files.music",1024$$' * 4000
+    check(redsea_injector.inject_bytes(disk, flood, "APPS/FLOOD/APP.DD"), "the flood document put on the disk")
+    vm = bench_idle.icount_vm(disk, tmpdir)
+    try:
+        check(vm.wait_for("YesOS [", 150), "boots with one hart under -icount")
+        vm.send("apps run FLOOD", 6)
+        out = vm.output()
+        check("only the first 128 entries are looked at" in out, "/MUSIC with 132 files: the console says the listing was cut")
+        got = vm.since(vm.send("desktop bench", 20))
+        r = re.search(r"idle poll of the open documents: (\d+) instructions per pass", got)
+        n = int(r.group(1)) if r else -1
+        check(0 < n <= POLL_LIMIT, f"a document of 4 000 lists of 1 024 rows: {n} instructions per pass (limit {POLL_LIMIT}, was 614 570 215)")
+        out = vm.output()
+        check(out.count("only the first 128 entries") == 1, "and it says so once")
+        check("RISC-V EXCEPTION" not in out, "no fault")
     finally:
         vm.stop()
 
@@ -252,6 +288,7 @@ def main():
     finally:
         vm.stop()
     existing_disk_procedure(tmpdir)
+    poll_bound(tmpdir)
     shutil.rmtree(tmpdir, ignore_errors=True)
     print()
     if failures:
@@ -367,6 +404,17 @@ def run(vm, shot, d_files=None):
         check(b > a >= 0, f"the progress grows while playing ({a} -> {b})")
         rate = audio_rate(vm, 4.0)
         check(40000 <= rate <= 56000, f"the codec plays 48 kHz in real time: {rate:.0f} frames per wall second (a 2x defect would show 96000 or 24000)")
+        press(button("Pause"), 0.8)
+        p2 = pos()
+        press(button("Play"), 0.8)
+        q = pos()
+        check(get(vm, "audio.title") == "B.WAV" and get(vm, "audio.state") == "playing" and q >= p2 > 0,
+              f"Play on the paused track's row resumes it: the position goes on ({p2} -> {q}), no restart")
+        press(button("Pause"), 0.8)
+        click(*row_xy(0))
+        st.sel = 0
+        press(button("Play"), 1.2)
+        check(get(vm, "audio.title") == "A.WAV" and get(vm, "audio.state") == "playing", "Play on another row while paused plays that row (A.WAV)")
 
         # ---- 2: Enter, Next, Prev -----------------------------------------------------------
         click(*row_xy(0))

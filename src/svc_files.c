@@ -4,15 +4,18 @@
 // directory (already in memory); nothing here changes anything on disk.
 //
 // Documents poll list() every 100 ms, so the listing is cached: it is read
-// again when a list() call finds it older than MUSIC_TTL_MS (so a document
-// that binds sees a listing at most 2 s old), or when audio.play asks for a
-// fresh one (svc_files_music_scan).
+// again when a list() call for row 0 finds it older than MUSIC_TTL_MS (so a
+// document that binds sees a listing at most 2 s old, and one walk over the
+// rows never sees it change halfway), or when audio.play asks for a fresh one
+// (svc_files_music_scan). The directory is looked at for its first SCAN_MAX
+// entries: a console line says so, once, when it has that many.
 // ============================================================================
 
 #include "svc.h"
 #include "vfs.h"
 #include "timer.h"
 #include "memory.h"
+#include "kprintf.h"
 
 #define MUSIC_DIR     "/MUSIC"
 #define MUSIC_TTL_MS  2000
@@ -22,6 +25,7 @@ static char      s_name[SVC_MUSIC_MAX][SVC_MUSIC_NAME];
 static U32       s_n;
 static U64       s_stamp;
 static Bool      s_have;
+static Bool      s_cut_said;                 // the SCAN_MAX line was printed
 static VFSEntry  s_scan[SCAN_MAX];
 
 static Bool is_wav(const char* n) {
@@ -31,6 +35,8 @@ static Bool is_wav(const char* n) {
 
 U32 svc_files_music_scan(U0) {
     U32 got = vfs_list_dir(MUSIC_DIR, s_scan, SCAN_MAX);
+    if (got >= SCAN_MAX && !s_cut_said) kprintf("[FILES] %s: only the first %u entries are looked at\n", MUSIC_DIR, (U64)SCAN_MAX);
+    s_cut_said = got >= SCAN_MAX;
     s_n = 0;
     for (U32 i = 0; i < got; i++) {
         const VFSEntry* e = &s_scan[i];
@@ -63,7 +69,7 @@ Bool svc_files_music_name(U32 row, char* out, U32 max) {
 }
 
 static U32 music_list(U32 row, char* out, U32 max) {
-    if (!s_have || timer_get_uptime_ms() - s_stamp >= MUSIC_TTL_MS) svc_files_music_scan();
+    if (!s_have || (row == 0 && timer_get_uptime_ms() - s_stamp >= MUSIC_TTL_MS)) svc_files_music_scan();
     return svc_files_music_name(row, out, max) ? 1 : 0;
 }
 

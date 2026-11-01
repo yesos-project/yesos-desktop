@@ -48,6 +48,9 @@ DRIVER = r'''
 #define uintptr_t dd_uintptr_t
 #define ptrdiff_t dd_ptrdiff_t
 #include "doldoc.h"
+#include "hda.h"
+#include "vfs.h"
+#include "timer.h"
 #undef size_t
 #undef int8_t
 #undef uint8_t
@@ -445,6 +448,92 @@ static char s_arg[64];
 static void act_rec(const char* arg) { snprintf(s_arg, sizeof s_arg, "%s", arg); }
 static void val_one(char* out, U32 max) { snprintf(out, max, "one"); }
 
+// The real svc_audio.c and svc_files.c over a fake volume, clock and sound.
+static const char* fv_names[200];
+static U32 fv_n, fv_scans;
+static U64 fv_now = 10000;
+static int fa_fail, fa_paused;
+static AudioDoneFn fa_done;
+static U0* fa_ctx;
+static HdaState fa_state;
+U32 vfs_list_dir(const char* path, VFSEntry* out, U32 max) {
+    (void)path; fv_scans++;
+    U32 n = 0;
+    for (; n < fv_n && n < max; n++) { memset(&out[n], 0, sizeof out[n]); out[n].type = VFS_TYPE_FILE; snprintf(out[n].name, sizeof out[n].name, "%s", fv_names[n]); }
+    return n;
+}
+U64 timer_get_uptime_ms(void) { return fv_now; }
+HdaState* hda_state(void) { return &fa_state; }
+U0 hda_cancel(U0) {}
+const char* audio_start_file(const char* path, AudioDoneFn done, U0* ctx) {
+    printf("start %s %s\n", path, fa_fail ? "fail" : "ok");
+    if (fa_fail) return "cannot open";
+    fa_done = done; fa_ctx = ctx; fa_paused = 0;
+    return NULL;
+}
+Bool audio_pause(Bool on) { printf("pause %d\n", (int)on); fa_paused = on; return TRUE; }
+Bool audio_paused(U0) { return fa_paused; }
+Bool audio_position(U32* p) { *p = 0; return TRUE; }
+static void audio_val(const char* n) {
+    char v[80] = ""; svc_find(n)->value(v, sizeof v); printf("%s=[%s]\n", n, v);
+}
+static int audio_main(void) {
+    static const char* abc[] = { "A.WAV", "B.WAV", "C.WAV" };
+    static char many[140][12];
+    char row[80];
+    fa_state.ready = TRUE;
+    svc_audio_register();
+    svc_files_register();
+    const SvcItem* music = svc_find("files.music");
+    memcpy(fv_names, abc, sizeof abc); fv_n = 3;
+    // every track fails: one pass, stopped, and nothing more at the polls
+    fa_fail = 1;
+    svc_act("audio.play", "0");
+    for (int i = 0; i < 5; i++) svc_audio_poll();
+    audio_val("audio.state");
+    printf("mark allfail\n");
+    // a track ends, and Play on another row comes before the poll: that end is not acted on
+    fa_fail = 0;
+    svc_act("audio.play", "0");
+    fa_done("", 0, FALSE, fa_ctx);
+    svc_act("audio.play", "2");
+    svc_audio_poll();
+    audio_val("audio.title");
+    printf("mark advance\n");
+    // Play on the paused track resumes; another row plays; the same row with another file there plays it
+    svc_act("audio.play", "1");
+    svc_act("audio.pause", "");
+    svc_act("audio.play", "1");
+    audio_val("audio.state");
+    printf("mark resume\n");
+    svc_act("audio.pause", "");
+    svc_act("audio.play", "0");
+    audio_val("audio.title");
+    printf("mark other\n");
+    svc_act("audio.pause", "");
+    static const char* moved[] = { "0.WAV", "A.WAV", "B.WAV", "C.WAV" };
+    memcpy(fv_names, moved, sizeof moved); fv_n = 4;
+    svc_act("audio.play", "0");                 // row 0 is now 0.WAV, not the paused A.WAV
+    audio_val("audio.title");
+    printf("mark moved\n");
+    // the listing is read again at row 0 only, once it is 2 s old
+    music->list(0, row, sizeof row);
+    fv_scans = 0;
+    fv_now += 3000;
+    music->list(1, row, sizeof row);
+    printf("scans_row1 %u\n", fv_scans);
+    music->list(0, row, sizeof row);
+    printf("scans_row0 %u\n", fv_scans);
+    // more entries than are looked at: one console line, however many scans
+    for (int i = 0; i < 140; i++) { snprintf(many[i], 12, "M%03d.WAV", i); fv_names[i] = many[i]; }
+    fv_n = 140;
+    printf("mark cut\n");
+    for (int i = 0; i < 3; i++) svc_files_music_scan();
+    fv_n = 3;
+    svc_files_music_scan();
+    return 0;
+}
+
 static int svc_main(void) {
     static SvcItem t[40];
     static char names[40][8];
@@ -517,6 +606,7 @@ int main(int argc, char** argv) {
     if (argc > 1 && !strcmp(argv[1], "pure")) return pure_main();
     if (argc > 1 && !strcmp(argv[1], "app")) return app_main();
     if (argc > 1 && !strcmp(argv[1], "svc")) return svc_main();
+    if (argc > 1 && !strcmp(argv[1], "audio")) return audio_main();
     if (argc > 2 && !strcmp(argv[1], "lay")) return lay_main(argc, argv);
     if (argc > 1 && !strcmp(argv[1], "just")) return just_main();
     if (argc > 1 && !strcmp(argv[1], "line")) return line_main();
@@ -576,7 +666,7 @@ def build(d):
     exe = os.path.join(d, "dd_host")
     subprocess.run(["clang", "-O1", "-g", "-Wall", "-Wextra", "-fno-builtin", "-fsanitize=address,undefined",
                     "-fno-sanitize-recover=all", "-I", os.path.join(CORE, "include"), "-I", os.path.join(ROOT, "include"),
-                    drv] + [os.path.join(ROOT, "src", f) for f in ("dd_parse.c", "dd_layout.c", "dd_justify.c", "dd_sprite.c", "surface.c", "svc.c")] + ["-o", exe], check=True)
+                    drv] + [os.path.join(ROOT, "src", f) for f in ("dd_parse.c", "dd_layout.c", "dd_justify.c", "dd_sprite.c", "surface.c", "svc.c", "svc_audio.c", "svc_files.c")] + ["-o", exe], check=True)
     return exe
 
 
@@ -641,11 +731,38 @@ def pure(*calls):
     return r.stdout.decode().split("\n")[:-1]
 
 
-def svc_run():
-    r = subprocess.run([EXE, "svc"], capture_output=True)
+def svc_run(mode="svc"):
+    r = subprocess.run([EXE, mode], capture_output=True)
     if r.returncode != 0:
         raise RuntimeError(f"driver exit {r.returncode}: {r.stderr.decode()[:300]}")
     return r.stdout.decode()
+
+
+def test_audio_queue():
+    """svc_audio.c and svc_files.c as they are, over a fake volume, clock and sound."""
+    parts = {}
+    rest = svc_run("audio")
+    for tag in ("allfail", "advance", "resume", "other", "moved", "cut"):
+        parts[tag], rest = rest.split(f"mark {tag}\n")
+    parts["end"] = rest
+    a = parts["allfail"]
+    check(a.count("start") == 3 and a.count("skipped") == 3 and "audio.state=[stopped]" in a,
+          "a queue where no track starts: one pass over it (3 tries, 3 lines), then stopped, and the polls do nothing")
+    a = parts["advance"]
+    check(a.count("start /MUSIC/C.WAV") == 1 and "start /MUSIC/D" not in a and "audio.title=[C.WAV]" in a,
+          "Play on a row before the poll saw a track end: that end is dropped, nothing is skipped")
+    a = parts["resume"]
+    check(a.count("start /MUSIC/B.WAV") == 1 and "pause 1\npause 0" in a and "audio.state=[playing]" in a,
+          "audio.play with the row of the paused track resumes it: no second start")
+    a = parts["other"]
+    check("start /MUSIC/A.WAV" in a and "audio.title=[A.WAV]" in a, "audio.play with another row while paused plays that row")
+    a = parts["moved"]
+    check("start /MUSIC/0.WAV" in a and "audio.title=[0.WAV]" in a,
+          "the same row number with another file in it now plays that file: compared by name")
+    a = parts["cut"]
+    check("scans_row1 0" in a and "scans_row0 1" in a, "files.music reads /MUSIC again at row 0 only, once it is 2 s old")
+    a = parts["end"]
+    check(a.count("only the first 128 entries") == 1, f"a /MUSIC over SCAN_MAX: one console line for three scans ({a.count('only the first 128 entries')})")
 
 
 def hit(src, width, x, y, *ops):
@@ -1018,6 +1135,12 @@ def main():
     check(entry('$$BT,"' + "A" * 200 + '","' + "B" * 30 + '"$$').kind == "BUTTON", "a tag just under DD_TAG_MAX is accepted")
     check(kinds("$$" + "A" * 300 + "$$ok") == ["ERROR", "TEXT"], "text after an over-long tag survives")
     check(kinds("a$$RED") == ["TEXT", "ERROR"], "unterminated tag after text")
+    k = kinds('$$VAL,"a",1$$' * 30 + '$$BAR,"b",10$$' * 30 + '$$LIST,"c",1024$$' * 4 + '$$VAL,"d",1$$$$BAR,"e",9$$$$LIST,"f",9$$')
+    check(k.count("VALUE") + k.count("BAR") + k.count("LIST") == 64 and k[-3:] == ["ERROR"] * 3,
+          "a document keeps DD_MAX_LIVE live elements (64); the 65th of any kind and the rest are visible errors")
+    check("ERROR" not in kinds('$$VAL,"x",1$$' * 64), "exactly 64 live elements: no error")
+    check(parse('$$LIST,"c",9$$' * 65).entries[-1].text == "[too many live elements]", "the marker says why")
+    test_audio_queue()
     d = parse("a\n" * 10000)
     check(d.count == DD_MAX_ENTRIES and d.entries[-1].kind == "ERROR", "entries capped at DD_MAX_ENTRIES, last is ERROR")
     r = subprocess.run([EXE], input=b"x" * (DD_MAX_SOURCE + 1), capture_output=True)

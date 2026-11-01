@@ -8,7 +8,8 @@
 //   audio.list   the queue
 //   audio.play   arg: a row of files.music. The whole listing is copied into
 //                the queue (64 names, no pointers into the file cache) and
-//                play starts at that row. No arg: resume if paused, play the
+//                play starts at that row; if that row is the paused current
+//                track, it resumes instead of restarting. No arg: resume if paused, play the
 //                queue's current row if stopped, else row 0 of files.music.
 //   audio.pause  toggles pause (only while a track plays)
 //   audio.stop   stops; the queue and its current row stay
@@ -45,6 +46,7 @@ static U0 on_done(const char* path, U64 frames, Bool stopped, U0* ctx) {
 
 // Starts the first track from `row` on, going by `dir` (+1 or -1), that opens.
 static Bool start_from(I32 row, I32 dir) {
+    s_advance = FALSE;                  // an end not yet handled belongs to the sound this replaces
     if (!hda_state()->ready) {
         kprintf("[AUDIO] queue: no HD Audio output\n");
         s_playing = FALSE;
@@ -99,6 +101,14 @@ static U0 act_play(const char* arg) {
     for (const char* p = arg; *p; p++) {
         if (*p < '0' || *p > '9' || row > 100000) { kprintf("[AUDIO] play: \"%s\" is not a row number\n", arg); return; }
         row = row * 10 + (U32)(*p - '0');
+    }
+    if (s_playing && audio_paused()) {  // the same file, by name: the listing may have moved since the queue
+        char name[SVC_MUSIC_NAME];
+        svc_files_music_scan();
+        if (svc_files_music_name(row, name, sizeof(name)) && StrCmp(name, s_q[s_cur]) == 0) {
+            audio_pause(FALSE);
+            return;
+        }
     }
     if (load_queue(row)) {
         s_cur = row;
