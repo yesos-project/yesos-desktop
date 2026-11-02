@@ -7,10 +7,9 @@
 #include "font.h"
 #include "yesmath.h"
 
-// Clip (x, y, w, h) to the surface; FALSE if nothing is left. 64-bit inside,
-// so a huge position or size cannot wrap around.
-static Bool clip(const Surface* s, I32* x, I32* y, I32* w, I32* h) {
-    I64 x0 = *x, y0 = *y, x1 = x0 + *w, y1 = y0 + *h;
+// Clip the box [x0, x1) x [y0, y1) (64-bit, any values) to the surface; FALSE if
+// nothing is left.
+static Bool clip_box(const Surface* s, I64 x0, I64 y0, I64 x1, I64 y1, I32* x, I32* y, I32* w, I32* h) {
     if (x0 < 0) x0 = 0;
     if (y0 < 0) y0 = 0;
     if (x1 > s->w) x1 = s->w;
@@ -18,6 +17,13 @@ static Bool clip(const Surface* s, I32* x, I32* y, I32* w, I32* h) {
     if (x1 <= x0 || y1 <= y0) return FALSE;
     *x = (I32)x0; *y = (I32)y0; *w = (I32)(x1 - x0); *h = (I32)(y1 - y0);
     return TRUE;
+}
+
+// Clip (x, y, w, h) to the surface; FALSE if nothing is left. 64-bit inside,
+// so a huge position or size cannot wrap around.
+static Bool clip(const Surface* s, I32* x, I32* y, I32* w, I32* h) {
+    I64 x0 = *x, y0 = *y;
+    return clip_box(s, x0, y0, x0 + *w, y0 + *h, x, y, w, h);
 }
 
 static U0 damaged(Surface* s, I32 x, I32 y, I32 w, I32 h) {
@@ -138,4 +144,138 @@ U0 surf_line(Surface* s, I32 x0, I32 y0, I32 x1, I32 y1, U32 rgb) {
         if (r >= 2 * la) { r -= 2 * la; q++; }
     }
     if (maxx >= 0) damaged(s, (I32)minx, (I32)miny, (I32)(maxx - minx + 1), (I32)(maxy - miny + 1));
+}
+
+// ---- blending and shapes ----------------------------------------------------
+
+// src over dst by a/255, per channel, rounded to nearest: the result is 0x00RRGGBB.
+static U32 mix(U32 dst, U32 src, U32 a) {
+    U32 out = 0;
+    for (I32 sh = 0; sh <= 16; sh += 8) {
+        U32 sc = (src >> sh) & 255, dc = (dst >> sh) & 255;
+        out |= ((sc * a + dc * (255 - a) + 127) / 255) << sh;
+    }
+    return out;
+}
+
+U0 surf_tint(Surface* s, I32 x, I32 y, I32 w, I32 h, U32 rgb, U8 alpha) {
+    if (!s || !s->px || !clip(s, &x, &y, &w, &h)) return;
+    for (I32 r = 0; r < h; r++) {
+        U32* px = s->px + (U64)(y + r) * s->pitch + x;
+        for (I32 c = 0; c < w; c++) px[c] = mix(px[c], rgb, alpha);
+    }
+    damaged(s, x, y, w, h);
+}
+
+U0 surf_gradient_v(Surface* s, I32 x, I32 y, I32 w, I32 h, U32 top, U32 bottom) {
+    I32 full = h, oy = y;
+    if (!s || !s->px || !clip(s, &x, &y, &w, &h)) return;
+    for (I32 r = 0; r < h; r++) {
+        I64 i = (I64)y - oy + r;                         // the row's place in the whole gradient
+        U32 c = top;
+        if (full > 1) {
+            c = 0;
+            for (I32 sh = 0; sh <= 16; sh += 8) {
+                I64 t = (top >> sh) & 255, b = (bottom >> sh) & 255;
+                c |= (U32)(t + (b - t) * i / (full - 1)) << sh;     // C division truncates toward zero
+            }
+        }
+        ym_fill32(s->px + (U64)(y + r) * s->pitch + x, c, (U64)w);
+    }
+    damaged(s, x, y, w, h);
+}
+
+typedef unsigned __int128 U128;                          // only for squares of 36-bit distances
+
+// Filled circle centred on the point (cx, cy), radius r. A pixel's coverage is
+// counted on 4x4 sample points; a sample counts when it is at most r from the centre.
+U0 surf_circle(Surface* s, I32 cx, I32 cy, I32 r, U32 rgb) {
+    I32 x, y, w, h;
+    if (!s || !s->px || r <= 0) return;
+    if (!clip_box(s, (I64)cx - r, (I64)cy - r, (I64)cx + r, (I64)cy + r, &x, &y, &w, &h)) return;
+    U128 r2 = (U128)((U64)r * 64) * (U64)r;              // (8r)^2: distances are in eighths of a pixel
+    for (I32 py = y; py < y + h; py++) {
+        U32* row = s->px + (U64)py * s->pitch;
+        for (I32 pxl = x; pxl < x + w; pxl++) {
+            U32 n = 0;
+            for (I32 j = 0; j < 4; j++) {
+                I64 dy = (I64)py * 8 + 2 * j + 1 - (I64)cy * 8;
+                U64 ady = (U64)(dy < 0 ? -dy : dy);
+                for (I32 i = 0; i < 4; i++) {
+                    I64 dx = (I64)pxl * 8 + 2 * i + 1 - (I64)cx * 8;
+                    U64 adx = (U64)(dx < 0 ? -dx : dx);
+                    if ((U128)adx * adx + (U128)ady * ady <= r2) n++;
+                }
+            }
+            if (n) row[pxl] = mix(row[pxl], rgb, n * 255 / 16);
+        }
+    }
+    damaged(s, x, y, w, h);
+}
+
+typedef struct { I64 minx, miny, maxx, maxy; } Extent;
+
+static U0 ring_plot(Surface* s, Extent* e, I64 px, I64 py, U32 rgb, U32 alpha) {
+    if (px < 0 || py < 0 || px >= s->w || py >= s->h) return;
+    U32* p = s->px + (U64)py * s->pitch + (U64)px;
+    *p = mix(*p, rgb, alpha);
+    if (px < e->minx) e->minx = px;
+    if (px > e->maxx) e->maxx = px;
+    if (py < e->miny) e->miny = py;
+    if (py > e->maxy) e->maxy = py;
+}
+
+// (cx +- a, cy +- b), each distinct pixel once
+static U0 ring_plot4(Surface* s, Extent* e, I64 cx, I64 cy, I64 a, I64 b, U32 rgb, U32 alpha) {
+    ring_plot(s, e, cx + a, cy + b, rgb, alpha);
+    if (a) ring_plot(s, e, cx - a, cy + b, rgb, alpha);
+    if (b) ring_plot(s, e, cx + a, cy - b, rgb, alpha);
+    if (a && b) ring_plot(s, e, cx - a, cy - b, rgb, alpha);
+}
+
+static I64 far_side(I64 c, I64 n) {                      // the farthest of pixels 0..n-1 from c
+    I64 a = c < 0 ? -c : c, b = (n - 1 > c) ? n - 1 - c : c - (n - 1);
+    return a > b ? a : b;
+}
+
+// One pixel wide circle of radius r around the pixel (cx, cy): the midpoint
+// algorithm, the 8 symmetric points of each step, every pixel once.
+U0 surf_ring(Surface* s, I32 cx, I32 cy, I32 r, U32 rgb, U8 alpha) {
+    if (!s || !s->px || r < 0 || s->w <= 0 || s->h <= 0) return;
+    if ((I64)cx - r >= s->w || (I64)cx + r < 0 || (I64)cy - r >= s->h || (I64)cy + r < 0) return;
+    I64 inner = (I64)r * 7 / 10 - 2;                     // every ring pixel is at least this far along x or y
+    if (far_side(cx, s->w) < inner && far_side(cy, s->h) < inner) return;
+    Extent e = { s->w, s->h, -1, -1 };
+    I64 x = r, y = 0, d = 1 - (I64)r;
+    while (y <= x) {
+        ring_plot4(s, &e, cx, cy, x, y, rgb, alpha);
+        if (x != y) ring_plot4(s, &e, cx, cy, y, x, rgb, alpha);
+        y++;
+        if (d < 0) d += 2 * y + 1;
+        else { x--; d += 2 * (y - x) + 1; }
+    }
+    if (e.maxx >= 0) damaged(s, (I32)e.minx, (I32)e.miny, (I32)(e.maxx - e.minx + 1), (I32)(e.maxy - e.miny + 1));
+}
+
+U0 surf_mask(Surface* dst, I32 x, I32 y, const U8* mask, I32 w, I32 h, U32 mask_pitch, U32 rgb) {
+    I32 ox = x, oy = y;
+    if (!dst || !dst->px || !mask || !clip(dst, &x, &y, &w, &h)) return;
+    for (I32 r = 0; r < h; r++) {
+        U32* px = dst->px + (U64)(y + r) * dst->pitch + x;
+        const U8* m = mask + (U64)(y - oy + r) * mask_pitch + (x - ox);
+        for (I32 c = 0; c < w; c++) if (m[c]) px[c] = mix(px[c], rgb, m[c]);
+    }
+    damaged(dst, x, y, w, h);
+}
+
+U0 surf_blit_masked(Surface* dst, I32 x, I32 y, const Surface* src, const U8* mask, U32 mask_pitch) {
+    I32 ox = x, oy = y, w = src ? src->w : 0, h = src ? src->h : 0;
+    if (!dst || !dst->px || !src || !src->px || !mask || !clip(dst, &x, &y, &w, &h)) return;
+    for (I32 r = 0; r < h; r++) {
+        U32* px = dst->px + (U64)(y + r) * dst->pitch + x;
+        const U32* sp = src->px + (U64)(y - oy + r) * src->pitch + (x - ox);
+        const U8* m = mask + (U64)(y - oy + r) * mask_pitch + (x - ox);
+        for (I32 c = 0; c < w; c++) if (m[c]) px[c] = mix(px[c], sp[c], m[c]);
+    }
+    damaged(dst, x, y, w, h);
 }

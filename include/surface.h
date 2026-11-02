@@ -35,5 +35,23 @@ U0      surf_line(Surface* s, I32 x0, I32 y0, I32 x1, I32 y1, U32 rgb);
 U0      surf_scroll(Surface* s, I32 x, I32 y, I32 w, I32 h, I32 dy, U32 bg);
 // Copy all of src to (x, y) on dst (different buffers).
 U0      surf_blit(Surface* dst, I32 x, I32 y, const Surface* src);
+// Blending: src over dst by a/255, per channel, (src * a + dst * (255 - a) + 127) / 255.
+// Blend `rgb` over (x, y, w, h) with opacity alpha (0..255).
+U0      surf_tint(Surface* s, I32 x, I32 y, I32 w, I32 h, U32 rgb, U8 alpha);
+// Fill (x, y, w, h) with a vertical gradient: row i of h is top + (bottom - top) * i / (h - 1)
+// per channel, truncated toward zero (h == 1: top). The rows are those of the whole
+// rectangle, so clipping does not change a row's colour.
+U0      surf_gradient_v(Surface* s, I32 x, I32 y, I32 w, I32 h, U32 top, U32 bottom);
+// Filled circle around the point (cx, cy), anti-aliased by 4x4 samples per pixel
+// (a sample is inside when its squared distance is within r*r). r <= 0: nothing.
+U0      surf_circle(Surface* s, I32 cx, I32 cy, I32 r, U32 rgb);
+// One pixel wide circle around the pixel (cx, cy) (integer midpoint algorithm, each
+// pixel once), blended with opacity alpha. r == 0 is the single pixel; r < 0 nothing.
+U0      surf_ring(Surface* s, I32 cx, I32 cy, I32 r, U32 rgb, U8 alpha);
+// Paint rgb at (x, y) through a w x h mask of opacities (rows mask_pitch bytes apart).
+U0      surf_mask(Surface* dst, I32 x, I32 y, const U8* mask, I32 w, I32 h, U32 mask_pitch, U32 rgb);
+// Like surf_blit, but each pixel of src is blended by the matching mask byte (src->w x src->h,
+// rows mask_pitch bytes apart).
+U0      surf_blit_masked(Surface* dst, I32 x, I32 y, const Surface* src, const U8* mask, U32 mask_pitch);
 
 #endif // SURFACE_H
