@@ -119,9 +119,9 @@
 **Interfaces:**
 - Consumes: `surf_tint`, `surf_gradient_v`, `surf_circle`, `surf_mask`, `surf_blit_masked`.
 - Produces in `include/frame.h`:
-  - `Bool frame_init(U0);` computes the masks once.
-  - `U0 frame_shadow(Surface* v, I32 x, I32 y, I32 w, I32 h);`
-  - `U0 frame_body(Surface* v, I32 x, I32 y, I32 w, I32 h, Bool focused);`
+  - `Bool wframe_init(U0);` computes the masks once.
+  - `U0 wframe_shadow(Surface* v, I32 x, I32 y, I32 w, I32 h);`
+  - `U0 wframe_body(Surface* v, I32 x, I32 y, I32 w, I32 h, Bool focused);`
   - `#define FRAME_RADIUS 8`, `#define FRAME_SHADOW 12`, `#define FRAME_SHADOW_ALPHA 130`.
 - Changes in `include/desktop.h`: `WIN_TITLE_H 26`, `WIN_BORDER 1`, button radius 6.
 - Rules:
@@ -133,12 +133,12 @@
   - Task bar: `THEME_DEEP` background, `THEME_RAISED` buttons, focused `THEME_ACCENT` text, Start in `THEME_ACCENT` outline.
   - Close and minimise hit boxes are a 14x14 square around the centre.
 
-- [ ] **Step 1: Rewrite the frame model** in `tools/test_window.py` from the rules. Add checks for Review Focus 1 (dragged past each edge and corner, with the framebuffer's bounds checked by the host test of `frame_shadow`), 2 (a front window's shadow over a back window, restored exactly after moving and after closing) and 3 (minimum size: title clipped before the buttons). Run. Expected: FAIL.
+- [ ] **Step 1: Rewrite the frame model** in `tools/test_window.py` from the rules. Add checks for Review Focus 1 (dragged past each edge and corner, with the framebuffer's bounds checked by the host test of `wframe_shadow`), 2 (a front window's shadow over a back window, restored exactly after moving and after closing) and 3 (minimum size: title clipped before the buttons). Run. Expected: FAIL.
 - [ ] **Step 2: Implement `frame.c`.** Corners and edges are masks, drawn with table lookups; there is no per-frame blur.
-- [ ] **Step 3: Rework `compose`:** wallpaper, then for each window bottom to top that meets the zone, `frame_shadow`, `frame_body`, contents; then the task bar. A failed `frame_init` falls back to square frames without shadows, with one console line.
+- [ ] **Step 3: Rework `compose`:** wallpaper, then for each window bottom to top that meets the zone, `wframe_shadow`, `wframe_body`, contents; then the task bar. A failed `wframe_init` falls back to square frames without shadows, with one console line.
 - [ ] **Step 4: Run** `make test`. Expected: all pass, with hit tests in `test_window` and `test_resize` moved to the new geometry.
 - [ ] **Step 5: Mutate** radius, shadow margin, dirty-zone growth and z order; each fails. A dropped dirty-zone growth must be caught by Review Focus 2's check.
-- [ ] **Step 6: Commit.**
+- [ ] **Step 6: Add the prefix** `wframe_` to `FORBIDDEN_SYMBOLS` in the NAS and Security Makefiles, and commit in all three repos.
 
 ### Task 6: Real maximise
 
