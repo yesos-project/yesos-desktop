@@ -48,10 +48,10 @@ failures = []
 W, H = 1024, 768
 COLS, ROWS = 72, 24
 VIEW_H = (ROWS - 1) * 16
-ST_BG, ST_FG = 0xD8D4C8, 0x404040
-DEF, LINKC, ERRC = 0x202020, 0x1A4FA0, 0xB02020
-LIGHT, DARK, GRAY, BLACK = 0xFFFFFF, 0x555555, 0xAAAAAA, 0x000000
-COLORS = {"RED": 0xFF5555, "MAGENTA": 0xFF55FF}
+ST_BG, ST_FG = 0x080D1A, 0xE2E8F0                     # include/theme.h
+DEF, LINKC, ERRC = 0xE2E8F0, 0x38BDF8, 0xEF4444
+LIGHT, DARK, GRAY, BLACK = 0x334155, 0x080D1A, 0x1E293B, 0xE2E8F0   # bevel light and dark, button ground and text
+COLORS = {"RED": 0xEF4444, "GREEN": 0x10B981}
 CW, LINE = 8, 18
 
 
@@ -501,8 +501,8 @@ def doc1():
     d.color("RED")
     d.text("red text")
     d.nl()
-    d.color("MAGENTA")
-    d.text("magenta text")
+    d.color("GREEN")
+    d.text("green text")
     d.nl()
     d.tr("Section")
     d.nl()
@@ -590,7 +590,7 @@ def justdoc():
     d.text("The quick brown fox jumps over the lazy dog while the sprit")
     d.color("RED")
     d.text("es and the paragraphs ")
-    d.color("MAGENTA")
+    d.color("GREEN")
     d.text("are set by the lab's line breaker, so the lines run to the margin and the spare pixels are shared out among the first gaps. ")
     d.color("RED")
     d.text("The last line of a paragraph stays on the left.")

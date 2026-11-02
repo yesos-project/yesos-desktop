@@ -27,11 +27,12 @@
 #define VIEW_COLS         72
 #define VIEW_ROWS         24
 #define FILES_VIEW_MAX    (1024 * 1024)
-#define FILES_TEXT        0x202020
-#define FILES_SEL_BG      0x2B4C7E
-#define FILES_SEL_TEXT    0xFFFFFF
-#define FILES_STATUS_BG   0xD8D4C8
-#define FILES_STATUS_TEXT 0x404040
+#include "theme.h"
+#define FILES_TEXT        THEME_TEXT
+#define FILES_SEL_BG      THEME_RAISED
+#define FILES_SEL_TEXT    THEME_ACCENT
+#define FILES_STATUS_BG   THEME_DEEP
+#define FILES_STATUS_TEXT THEME_TEXT
 
 Window* files_open(const char* path);     // a browser window; NULL if it cannot be opened
 // A file as the browser lists it (RedSea disk or RAM fs), Malloc'd; NULL if none.

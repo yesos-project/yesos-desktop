@@ -12,9 +12,11 @@
 #include "memory.h"
 #include "shell.h"
 
-// ANSI SGR 30-37 (the core prints directory names in cyan and green).
+// ANSI SGR 30-37 (the core prints directory names in cyan and green). The palette has no
+// black that can be read on a dark ground, so 30 is the text colour; blue and cyan share the
+// accent, magenta the ruby.
 static const U32 s_palette[8] = {
-    0x000000, 0xCD3131, 0x0DBC79, 0xE5E510, 0x2472C8, 0xBC3FBC, 0x11A8CD, TERMINAL_FG,
+    THEME_TEXT, THEME_RUBY, THEME_EMERALD, THEME_AMBER, THEME_ACCENT, THEME_RUBY, THEME_ACCENT, THEME_TEXT,
 };
 
 static TerminalState g;

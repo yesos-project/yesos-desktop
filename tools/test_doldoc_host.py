@@ -19,6 +19,7 @@ position and id is safe. Non-zero exit status on failure.
 """
 import os
 import random
+import re
 import subprocess
 import sys
 import tempfile
@@ -1045,6 +1046,88 @@ def test_surface():
             check(v == "1", f"{'surf_line' if mode == 'line' else 'dd_sprite'}: {name}")
 
 
+# ---- the palette: every text readable on the ground it sits on ---------------------------------
+
+def read_defines(*paths):
+    """{NAME: expression} for every `#define NAME expr` in the files (comments cut)."""
+    defs = {}
+    for path in paths:
+        for line in open(os.path.join(ROOT, path)):
+            m = re.match(r"\s*#define\s+([A-Z][A-Z0-9_]*)\s+(.*?)\s*(//.*)?$", line)
+            if m and m.group(2):
+                defs[m.group(1)] = m.group(2)
+    return defs
+
+
+def resolve(defs, expr):
+    """The number an expression stands for: a hex literal or a macro defined as one; None if undefined."""
+    expr = expr.strip().strip("()")
+    if re.fullmatch(r"0[xX][0-9A-Fa-f]+", expr):
+        return int(expr, 16) & 0xFFFFFF
+    return resolve(defs, defs[expr]) if expr in defs else None
+
+
+def luminance(rgb):
+    """WCAG relative luminance (floating point on the host only, never in the kernel)."""
+    def lin(v):
+        v /= 255
+        return v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4
+    return 0.2126 * lin(rgb >> 16 & 255) + 0.7152 * lin(rgb >> 8 & 255) + 0.0722 * lin(rgb & 255)
+
+
+def contrast(a, b):
+    hi, lo = sorted((luminance(a), luminance(b)), reverse=True)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def readable(defs, label, fg, bg):
+    """fg and bg are macro names or numbers; passes when the contrast is at least 4.5."""
+    f = fg if isinstance(fg, int) else resolve(defs, fg)
+    b = bg if isinstance(bg, int) else resolve(defs, bg)
+    if f is None or b is None:
+        check(False, f"readable_on_card: {label}: {fg} or {bg} is not defined")
+        return
+    c = contrast(f, b)
+    check(c >= 4.5, f"readable_on_card: {label} ({f:06X} on {b:06X}) has contrast {c:.2f} (>= 4.5)")
+
+
+def test_readable_on_card():
+    defs = read_defines("include/theme.h", "include/desktop.h", "include/terminal.h", "include/files.h",
+                        "src/dd_parse.c", "src/dd_paint.c", "src/dd_window.c")
+    card = resolve(defs, "THEME_CARD")
+    check(card == 0x0F172A and resolve(defs, "WIN_PAPER") == card, "the window paper is THEME_CARD")
+    parse_c = open(os.path.join(ROOT, "src", "dd_parse.c")).read()
+    table = re.search(r"colors\[\]\s*=\s*\{(.*?)\};", parse_c, re.S).group(1)
+    names = re.findall(r'\{"([A-Z]+)",\s*(DD_C_[A-Z]+)\}', table)
+    check(len(names) >= 9, f"the colour table was read from dd_parse.c ({len(names)} names)")
+    for name, macro in names + [("(default text)", "DD_C_DEFAULT"), ("(link)", "DD_C_LINK"),
+                                ("(error)", "DD_PAINT_ERROR")]:
+        readable(defs, f"colour {name} on THEME_CARD", macro, card)
+    for label, fg, bg in [("files text on the paper", "FILES_TEXT", "WIN_PAPER"),
+                          ("files selected row", "FILES_SEL_TEXT", "FILES_SEL_BG"),
+                          ("files status line", "FILES_STATUS_TEXT", "FILES_STATUS_BG"),
+                          ("document selected list row", "DD_LIST_SEL_FG", "DD_LIST_SEL_BG"),
+                          ("document status line", "DD_STATUS_TEXT", "DD_STATUS_BG"),
+                          ("document button", "DD_C_BTN_FG", "DD_C_BTN_BG"),
+                          ("focused title", "WIN_TITLE_TEXT", "WIN_TITLE_RGB"),
+                          ("other title", "WIN_TITLE_OFF_TEXT", "WIN_TITLE_OFF_RGB"),
+                          ("focused task button", "TASK_TEXT", "TASK_ON_BG"),
+                          ("task button", "TASK_TEXT", "TASK_BG"),
+                          ("minimised task button", "TASK_MIN_TEXT", "TASK_MIN_BG"),
+                          ("Start button", "START_TEXT", "START_BG"),
+                          ("console text", "TERMINAL_FG", "TERMINAL_BG")]:
+        readable(defs, label, fg, bg)
+    term_c = open(os.path.join(ROOT, "src", "terminal.c")).read()
+    pal = re.search(r"s_palette\[8\]\s*=\s*\{(.*?)\};", term_c, re.S).group(1)
+    ansi = [resolve(defs, t) for t in re.findall(r"[A-Za-z_0-9]+", pal)]
+    check(len(ansi) == 8 and None not in ansi, "the eight ANSI colours were read from terminal.c")
+    for i, rgb in enumerate(ansi):
+        if rgb is not None:
+            readable(defs, f"console ANSI colour {i}", rgb, "TERMINAL_BG")
+    desk = open(os.path.join(ROOT, "src", "desktop.c")).read()
+    check("con->paper = TERMINAL_BG" in desk, "the console window is painted with TERMINAL_BG, as with `desktop off`")
+
+
 def main():
     global EXE
     EXE = build(tempfile.mkdtemp(prefix="yesos_dd_"))
@@ -1052,11 +1135,11 @@ def main():
     check(kinds("") == [], "empty document has no entries")
     d = parse("$$RED$$a$$WHITE$$b")
     check([e.kind for e in d.entries] == ["TEXT", "TEXT"] and d.entries[0].fg != d.entries[1].fg
-          and d.entries[0].fg == 0x00FF5555 and d.entries[1].fg == 0x00FFFFFF, "colour tags change fg between texts")
-    check(entry("x").fg == 0x00202020, "default text colour is the file browser's dark grey (readable on the paper)")
-    check(entry('$$LK,"l","a"$$').fg == 0x001A4FA0 and entry('$$CB,"c",1$$').fg == 0x00202020
-          and entry('$$TR,"t"$$').fg == 0x00202020, "link, checkbox and tree default colours are readable on the paper")
-    check(entry('$$MAGENTA$$$$CB,"c",1$$').fg == 0x00FF55FF, "checkbox takes the current colour tag")
+          and d.entries[0].fg == 0x00EF4444 and d.entries[1].fg == 0x00E2E8F0, "colour tags change fg between texts")
+    check(entry("x").fg == 0x00E2E8F0, "default text colour is the palette's text colour (readable on the card)")
+    check(entry('$$LK,"l","a"$$').fg == 0x0038BDF8 and entry('$$CB,"c",1$$').fg == 0x00E2E8F0
+          and entry('$$TR,"t"$$').fg == 0x00E2E8F0, "link, checkbox and tree default colours are readable on the card")
+    check(entry('$$MAGENTA$$$$CB,"c",1$$').fg == 0x00EF4444, "checkbox takes the current colour tag")
     e = entry('$$BT,"Go","open:A.DD"$$')
     check((e.kind, e.text, e.action) == ("BUTTON", "Go", "open:A.DD"), "BT: label and action")
     e = entry('$$BT,"Go",5$$')
@@ -1235,6 +1318,7 @@ def main():
     test_justify()
     test_justified_layout()
     test_surface()
+    test_readable_on_card()
     rc, out, err = fuzz(20000)
     check(rc == 0 and out.startswith("FUZZ 20006"), f"fuzz: 20000 random/mutated documents + 6 limit cases, OOM injection, "
           f"no sanitizer report, no leak, layout and hit invariants at 18 widths (exit {rc} {out} {err})")

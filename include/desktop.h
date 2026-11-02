@@ -3,6 +3,7 @@
 
 #include "types.h"
 #include "surface.h"
+#include "theme.h"
 
 // The desktop: a plain background and windows that overlap. Window 0 holds
 // the console (the on-screen terminal) and cannot be closed; others are
@@ -22,17 +23,18 @@
 // minimises the focused one, or brings another to the front. Windows never
 // cover the task bar.
 
-#define DESKTOP_BG          0x1F3B57
+#define DESKTOP_BG          THEME_DEEP
 #define WIN_BORDER          2
 #define WIN_TITLE_H         20
-#define WIN_BORDER_RGB      0x8899AA
-#define WIN_TITLE_RGB       0x2B4C7E        // focused
-#define WIN_TITLE_TEXT      0xFFFFFF
-#define WIN_TITLE_OFF_RGB   0x5B6878        // not focused
-#define WIN_TITLE_OFF_TEXT  0xC8CCD0
-#define WIN_CLOSE_RGB       0xC04040
+#define WIN_BORDER_RGB      THEME_BORDER
+#define WIN_TITLE_RGB       THEME_RAISED    // focused
+#define WIN_TITLE_TEXT      THEME_TEXT
+#define WIN_TITLE_OFF_RGB   THEME_CARD      // not focused
+#define WIN_TITLE_OFF_TEXT  THEME_TEXT
+#define WIN_CLOSE_RGB       THEME_RUBY
+#define WIN_GLYPH_RGB       THEME_TEXT      // the bar of the minimise box, the X of the close box
 #define WIN_CLOSE_SIZE      14
-#define WIN_PAPER           0xF4F1E8        // contents of a new window
+#define WIN_PAPER           THEME_CARD      // contents of a new window
 #define WIN_TITLE_MAX       40
 #define WIN_MAX             8
 #define WIN_TITLE           "YesOS Console"
@@ -41,19 +43,20 @@
 #define WIN_X0              40              // the console's first position
 #define WIN_Y0              40
 #define WIN_GRIP            12              // the resize grip: the contents' last 12 x 12 pixels
-#define WIN_MIN_RGB         0x6A7A8A        // the minimise box (a white bar in it)
+#define WIN_MIN_RGB         THEME_BORDER    // the minimise box (a light bar in it)
 #define TASKBAR_H           24
-#define TASKBAR_BG          0x14283C
+#define TASKBAR_BG          THEME_CARD
 #define TASK_BTN_W          150             // at most; narrower when many windows are open
 #define TASK_BTN_H          20
 #define TASK_GAP            4
-#define TASK_ON_BG          0x2B4C7E        // the focused window's button
-#define TASK_BG             0x3A4A5C
-#define TASK_MIN_BG         0x24303C        // a minimised window's button
-#define TASK_TEXT           0xFFFFFF
-#define TASK_MIN_TEXT       0x8899AA
+#define TASK_ON_BG          THEME_BORDER    // the focused window's button
+#define TASK_BG             THEME_RAISED
+#define TASK_MIN_BG         THEME_DEEP      // a minimised window's button
+#define TASK_TEXT           THEME_TEXT
+#define TASK_MIN_TEXT       THEME_TEXT
 #define START_BTN_W         64              // the Start button, at the left of the task bar
-#define START_BG            0x2E6B45
+#define START_BG            THEME_EMERALD
+#define START_TEXT          THEME_DEEP
 #define WIN_MIN_COLS        16
 #define WIN_MIN_ROWS        3
 

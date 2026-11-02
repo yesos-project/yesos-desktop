@@ -9,14 +9,15 @@
 // ============================================================================
 
 #include "doldoc.h"
+#include "theme.h"
 #include "surface.h"
 
 #define DD_CW        8                 // FONT_WIDTH
 #define DD_CH        16                // FONT_HEIGHT
 #define DD_LINE      (DD_CH + 2)       // line height, as in dd_layout
-#define DD_BEVEL_LIGHT  0x00FFFFFF
-#define DD_BEVEL_DARK   0x00555555
-#define DD_PAINT_ERROR  0x00B02020     // dark red: DD_ERROR's own light red cannot be read on the paper
+#define DD_BEVEL_LIGHT  THEME_BORDER
+#define DD_BEVEL_DARK   THEME_DEEP
+#define DD_PAINT_ERROR  THEME_RUBY
 
 static I32 text_len(const char* s) {
     I32 n = 0;
@@ -32,9 +33,9 @@ static U0 marked(Surface* s, I32 x, I32 y, U32 sprite, const char* text, U32 fg)
     surf_text(s, x + 4 * DD_CW, y, text, fg);
 }
 
-#define DD_BAR_BG       0x00FFFFFF
-#define DD_LIST_SEL_BG  0x002B4C7E
-#define DD_LIST_SEL_FG  0x00FFFFFF
+#define DD_BAR_BG       THEME_RAISED
+#define DD_LIST_SEL_BG  THEME_RAISED
+#define DD_LIST_SEL_FG  THEME_ACCENT
 #define DD_MARKER_MAX   (DD_TEXT_MAX + 16)
 
 // "[no service NAME]" in out.

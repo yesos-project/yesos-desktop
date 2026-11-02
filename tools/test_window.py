@@ -29,14 +29,15 @@ import test_input as ti  # noqa: E402
 harness = ti.harness
 failures = []
 W, H = 1024, 768
-BG, BORDER, TITLE_BG, TITLE_FG = 0x1F3B57, 0x8899AA, 0x2B4C7E, 0xFFFFFF
+BG, BORDER, TITLE_BG, TITLE_FG = 0x080D1A, 0x334155, 0x1E293B, 0xE2E8F0     # include/theme.h
 B, T = 2, 20
 COLS, ROWS = 100, 40
 TITLE = "YesOS Console"
-TITLE_OFF_BG, TITLE_OFF_FG, CLOSE_RGB, PAPER, CLOSE = 0x5B6878, 0xC8CCD0, 0xC04040, 0xF4F1E8, 14
-MIN_RGB, TASKBAR_H, TASKBAR_BG, TASK_BTN_W, TASK_BTN_H, TASK_GAP = 0x6A7A8A, 24, 0x14283C, 150, 20, 4
-TASK_ON_BG, TASK_BG, TASK_MIN_BG, TASK_TEXT, TASK_MIN_TEXT = 0x2B4C7E, 0x3A4A5C, 0x24303C, 0xFFFFFF, 0x8899AA
-START_BTN_W, START_BG = 64, 0x2E6B45
+TITLE_OFF_BG, TITLE_OFF_FG, CLOSE_RGB, PAPER, CLOSE = 0x0F172A, 0xE2E8F0, 0xEF4444, 0x0F172A, 14
+GLYPH_RGB = 0xE2E8F0                            # the minimise bar and the close X
+MIN_RGB, TASKBAR_H, TASKBAR_BG, TASK_BTN_W, TASK_BTN_H, TASK_GAP = 0x334155, 24, 0x0F172A, 150, 20, 4
+TASK_ON_BG, TASK_BG, TASK_MIN_BG, TASK_TEXT, TASK_MIN_TEXT = 0x334155, 0x1E293B, 0x080D1A, 0xE2E8F0, 0xE2E8F0
+START_BTN_W, START_BG, START_TEXT = 64, 0x10B981, 0x080D1A
 TASK_X0 = TASK_GAP + START_BTN_W + TASK_GAP     # the window buttons start after the Start button
 
 
@@ -50,7 +51,7 @@ def min_box(img, X, Y, W_, closable):
     mx = X + W_ - B - CLOSE - 3 - ((CLOSE + 4) if closable else 0)
     my = Y + B + 3
     img[my:my + CLOSE, mx:mx + CLOSE] = ti.rgb(MIN_RGB)
-    img[my + 9:my + 11, mx + 3:mx + 11] = 255
+    img[my + 9:my + 11, mx + 3:mx + 11] = ti.rgb(GLYPH_RGB)
 
 
 def taskbar(img, wins, focus):
@@ -65,7 +66,7 @@ def taskbar(img, wins, focus):
     by = uh + (TASKBAR_H - TASK_BTN_H) // 2
     img[by:by + TASK_BTN_H, TASK_GAP:TASK_GAP + START_BTN_W] = ti.rgb(START_BG)      # Start, its label centred
     for i, ch in enumerate("Start"):
-        put_glyph(img, TASK_GAP + (START_BTN_W - 40) // 2 + 8 * i, by + 2, ord(ch), TASK_TEXT)
+        put_glyph(img, TASK_GAP + (START_BTN_W - 40) // 2 + 8 * i, by + 2, ord(ch), START_TEXT)
     for k, win in enumerate(order):
         bx = TASK_X0 + k * (bw + TASK_GAP)
         mini = getattr(win, "minimized", False)
@@ -215,8 +216,8 @@ def compose(w, h, wins, focus, ptr):
             bx, by = X + W_ - B - CLOSE - 3, Y + B + 3
             img[by:by + CLOSE, bx:bx + CLOSE] = ti.rgb(CLOSE_RGB)
             for i in range(3, 11):
-                img[by + i, bx + i:bx + i + 2] = 255
-                img[by + i, bx + 12 - i:bx + 14 - i] = 255
+                img[by + i, bx + i:bx + i + 2] = ti.rgb(GLYPH_RGB)
+                img[by + i, bx + 12 - i:bx + 14 - i] = ti.rgb(GLYPH_RGB)
         img[Y + B + T:Y + B + T + win.rows * 16, X + B:X + B + win.cols * 8] = win.content
         if win.resizable:
             grip(img, X, Y, W_, H_)

@@ -9,21 +9,25 @@
 
 #include "doldoc.h"
 #include "memory.h"
+#include "theme.h"
 
-// Colours: the lab's COLOR_* values (yesos-lab/include/graphics.h)
-#define DD_C_DEFAULT  0x00202020   // FILES_TEXT: readable on the desktop's light paper (the lab's was yellow on dark)
-#define DD_C_LINK     0x001A4FA0   // a link: dark blue, readable on the paper
-#define DD_C_BLACK    0x00000000
-#define DD_C_GRAY     0x00AAAAAA   // COLOR_LIGHT_GRAY
-#define DD_C_RED      0x00FF5555   // COLOR_LIGHT_RED
-#define DD_C_GREEN    0x0055FF55   // COLOR_LIGHT_GREEN
-#define DD_C_BLUE     0x005555FF   // COLOR_LIGHT_BLUE
-#define DD_C_YELLOW   0x00FFFF55   // COLOR_YELLOW
-#define DD_C_CYAN     0x0055FFFF   // COLOR_LIGHT_CYAN
-#define DD_C_MAGENTA  0x00FF55FF   // COLOR_LIGHT_MAGENTA
-#define DD_C_WHITE    0x00FFFFFF   // COLOR_WHITE
-#define DD_C_GOLD     0x0038BDF8   // COLOR_TEXT_GOLD = COLOR_COOL_CYAN_SOFT
-#define DD_C_EMERALD  0x0038BDF8   // COLOR_TEXT_EMERALD = COLOR_COOL_CYAN_SOFT
+// Colours: the lab's names on the one palette (theme.h). Every one is read on THEME_CARD,
+// the paper of a window, with a contrast of at least 4.5. The palette has ten colours, so
+// some names share one: BLUE and CYAN the accent, RED and MAGENTA the ruby, YELLOW and GOLD
+// the amber.
+#define DD_C_DEFAULT  THEME_TEXT
+#define DD_C_LINK     THEME_ACCENT
+#define DD_C_BTN_FG   THEME_TEXT   // a button: text on the raised ground
+#define DD_C_BTN_BG   THEME_RAISED
+#define DD_C_RED      THEME_RUBY
+#define DD_C_GREEN    THEME_EMERALD
+#define DD_C_BLUE     THEME_ACCENT
+#define DD_C_YELLOW   THEME_AMBER
+#define DD_C_CYAN     THEME_ACCENT
+#define DD_C_MAGENTA  THEME_RUBY
+#define DD_C_WHITE    THEME_TEXT
+#define DD_C_GOLD     THEME_AMBER
+#define DD_C_EMERALD  THEME_EMERALD
 
 #define DD_SP_DEFAULT   24         // sprite size when the tag gives none
 #define DD_SP_MAX       4096       // largest sprite side, BAR width
@@ -247,7 +251,7 @@ static Bool do_tag(Parser* p, const char* t, size_t len) {
         } else if (!str_arg(&c, s2, DD_ACTION_MAX - 1) || !at_end(&c)) {
             return FALSE;
         }
-        e = add(p, button ? DD_BUTTON : DD_LINK, button ? DD_C_BLACK : DD_C_LINK, button ? DD_C_GRAY : 0);
+        e = add(p, button ? DD_BUTTON : DD_LINK, button ? DD_C_BTN_FG : DD_C_LINK, button ? DD_C_BTN_BG : 0);
         if (e) {
             set_text(e, s1);
             for (U32 i = 0; (e->action[i] = s2[i]) != 0; i++) {}

@@ -163,8 +163,8 @@ def glyph(cp):
 
 class Terminal:
     """Replays src/terminal.c on a picture: the same byte stream, the same picture."""
-    FG, BG = 0xE0E0E0, 0x000000
-    PALETTE = [0x000000, 0xCD3131, 0x0DBC79, 0xE5E510, 0x2472C8, 0xBC3FBC, 0x11A8CD, 0xE0E0E0]
+    FG, BG = 0xE2E8F0, 0x080D1A         # include/theme.h: THEME_TEXT on THEME_DEEP
+    PALETTE = [0xE2E8F0, 0xEF4444, 0x10B981, 0xF59E0B, 0x38BDF8, 0xEF4444, 0x38BDF8, 0xE2E8F0]
 
     def __init__(self, w, h):
         self.img = np.zeros((h, w, 3), np.uint8)

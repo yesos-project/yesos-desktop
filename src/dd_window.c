@@ -7,6 +7,7 @@
 // ============================================================================
 
 #include "doldoc.h"
+#include "theme.h"
 #include "apps.h"
 #include "files.h"
 #include "kprintf.h"
@@ -16,8 +17,8 @@
 #include "font.h"
 #include "timer.h"
 
-#define DD_STATUS_BG    0xD8D4C8
-#define DD_STATUS_TEXT  0x404040
+#define DD_STATUS_BG    THEME_DEEP
+#define DD_STATUS_TEXT  THEME_TEXT
 #define DD_LINE_STEP    18             // one Up or Down: a text line
 #define DD_WHEEL_STEP   (3 * DD_LINE_STEP)   // one wheel notch: three lines
 

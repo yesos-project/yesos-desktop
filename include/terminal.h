@@ -11,8 +11,10 @@
 // ANSI sequences the core uses (colours, clear screen). Only the boot hart
 // draws: output from other harts reaches the serial port only.
 
-#define TERMINAL_FG  0xE0E0E0
-#define TERMINAL_BG  0x000000
+#include "theme.h"
+
+#define TERMINAL_FG  THEME_TEXT
+#define TERMINAL_BG  THEME_DEEP
 
 typedef struct {
     Bool on;

@@ -36,7 +36,7 @@ harness = ti.harness
 failures = []
 W, H = 1024, 768
 FCOLS, FROWS, VCOLS, VROWS = 48, 20, 72, 24
-TEXT, SEL_BG, SEL_FG, ST_BG, ST_FG = 0x202020, 0x2B4C7E, 0xFFFFFF, 0xD8D4C8, 0x404040
+TEXT, SEL_BG, SEL_FG, ST_BG, ST_FG = 0xE2E8F0, 0x1E293B, 0x38BDF8, 0x080D1A, 0xE2E8F0     # include/theme.h
 
 
 def check(cond, label):

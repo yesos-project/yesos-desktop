@@ -113,7 +113,7 @@ static U0 draw_taskbar(Surface* v, I32 rx, I32 ry) {
         surf_fill(v, sx, sy, START_BTN_W, TASK_BTN_H, START_BG);
         I32 tx = sx + (START_BTN_W - 5 * FONT_WIDTH) / 2;
         for (; *t; t++, tx += FONT_WIDTH)
-            surf_glyph(v, tx, sy + (TASK_BTN_H - FONT_HEIGHT) / 2, (U32)(U8)*t, TASK_TEXT, 0, FALSE);
+            surf_glyph(v, tx, sy + (TASK_BTN_H - FONT_HEIGHT) / 2, (U32)(U8)*t, START_TEXT, 0, FALSE);
     }
     Window* list[WIN_MAX];
     U32 n = by_id(list);
@@ -169,17 +169,17 @@ static U0 draw_window(Surface* v, const Window* w, I32 rx, I32 ry) {
     I32 tx = X + WIN_BORDER + 6, ty = Y + WIN_BORDER + (WIN_TITLE_H - FONT_HEIGHT) / 2;
     for (I32 n = room / FONT_WIDTH; n > 0 && *t; n--, tx += FONT_WIDTH)
         surf_glyph(v, tx, ty, font_utf8_next(&t), focused ? WIN_TITLE_TEXT : WIN_TITLE_OFF_TEXT, 0, FALSE);
-    {                                               // the minimise box: a white bar near its bottom
+    {                                               // the minimise box: a bar near its bottom
         I32 mx = X + (I32)min_x(w), my = Y + (I32)close_y();
         surf_fill(v, mx, my, WIN_CLOSE_SIZE, WIN_CLOSE_SIZE, WIN_MIN_RGB);
-        surf_fill(v, mx + 3, my + 9, 8, 2, 0xFFFFFF);
+        surf_fill(v, mx + 3, my + 9, 8, 2, WIN_GLYPH_RGB);
     }
     if (w->closable) {
         I32 bx = X + (I32)close_x(w), by = Y + (I32)close_y();
         surf_fill(v, bx, by, WIN_CLOSE_SIZE, WIN_CLOSE_SIZE, WIN_CLOSE_RGB);
-        for (I32 i = 3; i <= 10; i++) {             // a white X, two pixels wide
-            surf_fill(v, bx + i, by + i, 2, 1, 0xFFFFFF);
-            surf_fill(v, bx + 12 - i, by + i, 2, 1, 0xFFFFFF);
+        for (I32 i = 3; i <= 10; i++) {             // an X, two pixels wide
+            surf_fill(v, bx + i, by + i, 2, 1, WIN_GLYPH_RGB);
+            surf_fill(v, bx + 12 - i, by + i, 2, 1, WIN_GLYPH_RGB);
         }
     }
     surf_blit(v, X + WIN_BORDER, Y + WIN_BORDER + WIN_TITLE_H, &w->content);
