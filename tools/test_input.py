@@ -168,6 +168,7 @@ class Terminal:
 
     def __init__(self, w, h):
         self.img = np.zeros((h, w, 3), np.uint8)
+        self.img[:] = rgb(self.BG)
         self.cols, self.rows = w // 8, h // 16
         self.col = self.row = 0
         self.wrap = False
