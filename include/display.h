@@ -8,8 +8,8 @@
 // pixel, 0x00RRGGBB. The mode is set through the Bochs VBE "DISPI" registers
 // in BAR2 (+0x500); the framebuffer is BAR0. Integer arithmetic only.
 
-#define DISPLAY_DEFAULT_W  1024
-#define DISPLAY_DEFAULT_H  768
+#define DISPLAY_DEFAULT_W  1280
+#define DISPLAY_DEFAULT_H  720
 
 typedef struct {
     Bool      present, ready;

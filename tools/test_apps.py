@@ -136,7 +136,7 @@ def main():
             s.point(cx + 50, cy + 30)
             vm.button("left", True)
             vm.button("left", False)
-            s.point(1000, 750)                                       # the pointer out of the way
+            s.point(1000, 710)                                       # the pointer out of the way
             vm.wait_for("PAINT done", 10, m)
             out = vm.since(m)
             evs = re.findall(r"EV ([0-9a-fA-F]+)", out)

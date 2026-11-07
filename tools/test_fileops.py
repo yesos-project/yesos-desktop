@@ -23,7 +23,7 @@ import test_files as tf  # noqa: E402
 
 harness = ti.harness
 failures = []
-W, H = 1024, 768
+W, H = 1280, 720
 
 
 def check(cond, label):
@@ -85,8 +85,8 @@ def main():
 
         # copy a.txt to b.txt; the question on the screen, pixel for pixel
         s = tw.Session(vm)
-        s.point(1000, 750)
-        con = tw.Win(0, 40, 40, tw.COLS, tw.ROWS, tw.TITLE, closable=False)
+        s.point(1000, 710)
+        con = tw.Win(0, tw.CON_X, tw.CON_Y, tw.COLS, tw.ROWS, tw.TITLE, closable=False)
         select(vm, ents, "a.txt")
         vm.tap("f5")
         retype(vm, "a.txt", "b.txt")
@@ -97,7 +97,7 @@ def main():
         br.content = tf.browser_picture("/work", ents, 1, 0, "Copy a.txt to: b.txt_")
         # The console's text is taken from the screenshot itself: test_window
         # checks it; here the browser and the frames are under test.
-        con.content = img[40 + tw.B + tw.T:40 + tw.B + tw.T + tw.ROWS * 16, 40 + tw.B:40 + tw.B + tw.COLS * 8].copy()
+        con.content = img[tw.CON_Y + tw.B + tw.T:tw.CON_Y + tw.B + tw.T + tw.ROWS * 16, tw.CON_X + tw.B:tw.CON_X + tw.B + tw.COLS * 8].copy()
         compare(img, tw.compose(W, H, [con, br], 1, s.ptr), "F5: 'Copy a.txt to: b.txt_' in the status line")
         vm.send("term on", 1)
         vm.tap("ret")

@@ -53,7 +53,7 @@ import redsea_injector  # noqa: E402
 harness = ti.harness
 failures = td.failures
 check = td.check
-W, H = 1024, 768
+W, H = 1280, 720
 RATE = 48000
 COLS, ROWS = 72, 24
 STATUS = "/APPS/PLAYER/APP.DD"
@@ -304,7 +304,7 @@ def run(vm, shot, d_files=None):
         check(vm.output().count("[LAUNCHER] wrote 4 default file(s) to /APPS") == 1, "no /APPS: About, Counter (two files) and Player are written")
         s = tw.Session(vm)
         s.point(1000, 600)
-        con = tw.Win(0, 40, 40, tw.COLS, tw.ROWS, tw.TITLE, closable=False)
+        con = tw.Win(0, tw.CON_X, tw.CON_Y, tw.COLS, tw.ROWS, tw.TITLE, closable=False)
         d = player_doc()
         td.layout(d.e, COLS * 8)
         st = Shown()

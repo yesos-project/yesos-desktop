@@ -47,9 +47,10 @@ import redsea_injector  # noqa: E402
 
 harness = ti.harness
 failures = []
-W, H = 1024, 768
+W, H = 1280, 720
 LAUNCHER_MAX = 32
 ROW_H = 20                                       # a button's height: a row of the menu
+WHEEL_NOTCH = 54                                              # dd_window.c DD_WHEEL_STEP: 3 * DD_LINE_STEP (18)
 FIT_ROWS = (H - tw.TASKBAR_H - 2 * tw.B - tw.T - 32) // 16     # the most rows a window can have
 SPRITES = {1: "cross", 2: "torus", 7: "terminal", 8: "files", 9: "audio"}
 BUILTINS = [("terminal", "Console", "sys.console"), ("files", "Files", "sys.files")]
@@ -127,7 +128,7 @@ class Rig:
         check(self.ok, f"{tag}: system boots with a display, keyboard and tablet")
         self.s = tw.Session(self.vm)
         self.s.point(1000, 600)
-        self.con = tw.Win(0, 40, 40, tw.COLS, tw.ROWS, tw.TITLE, closable=False)
+        self.con = tw.Win(0, tw.CON_X, tw.CON_Y, tw.COLS, tw.ROWS, tw.TITLE, closable=False)
 
     def screen(self, wins, focus, label):
         self.s.clear_terminal()
@@ -458,10 +459,11 @@ def boot_many(tmpdir):
         check(mw.rows == FIT_ROWS, f"the menu is cut to the space above the task bar ({mw.rows} rows)")
         r.screen([r.con, mw], mid, "the menu of 34 rows, cut to the screen: Console, Files and 32 apps from the top")
         r.s.point(mw.x + 100, mw.y + 100)
-        vm.button("wheel-down", True)
-        vm.button("wheel-down", False)
-        time.sleep(0.5)
         scroll = td.layout(md.e, mw.cols * 8) - (mw.rows - 1) * 16
+        for _ in range(-(-scroll // WHEEL_NOTCH)):                 # as many notches as it takes to reach the end
+            vm.button("wheel-down", True)
+            vm.button("wheel-down", False)
+        time.sleep(0.5)
         mw2, md2 = menu(apps, mid, scroll)
         r.screen([r.con, mw2], mid, f"the wheel scrolls the menu to its end ({scroll} px)")
         r.s.point(1000, 600)

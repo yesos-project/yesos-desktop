@@ -145,22 +145,22 @@ def main():
     vm = DisplayYesOS(disk, 40000 + os.getpid() % 20000, mon)
     try:
         check(vm.wait_for("YesOS [", 90), "system boots with a bochs-display")
-        check("[ OK ] DISPLAY          : bochs-display, 1024x768, 32 bpp" in vm.output(), "display ready at boot, 1024x768")
+        check("[ OK ] DISPLAY          : bochs-display, 1280x720, 32 bpp" in vm.output(), "display ready at boot, 1280x720")
         m = vm.send("display", 2)
-        check("1024x768, 32 bpp, pitch 1024" in vm.since(m), "display status reports the mode")
+        check("1280x720, 32 bpp, pitch 1280" in vm.since(m), "display status reports the mode")
         # The console is on the screen (tools/test_input.py checks it); this test
         # draws on its own, so the terminal is switched off first.
         m = vm.send("term off", 1)
         check("[TERM] off" in vm.since(m), "on-screen terminal switched off")
         vm.send("display clear", 2)
-        compare(vm.screendump(shot), np.zeros((768, 1024, 3), np.uint8), "screen cleared to black")
+        compare(vm.screendump(shot), np.zeros((720, 1280, 3), np.uint8), "screen cleared to black")
 
         m = vm.send("display test", 3)
-        check("test pattern drawn (1024x768)" in vm.since(m), "display test runs")
-        compare(vm.screendump(shot), test_pattern(1024, 768), "test pattern")
+        check("test pattern drawn (1280x720)" in vm.since(m), "display test runs")
+        compare(vm.screendump(shot), test_pattern(1280, 720), "test pattern")
 
         m = vm.send("display clear 336699", 3)
-        compare(vm.screendump(shot), np.full((768, 1024, 3), rgb(0x336699), np.uint8), "clear to 336699")
+        compare(vm.screendump(shot), np.full((720, 1280, 3), rgb(0x336699), np.uint8), "clear to 336699")
 
         for w, h in ((800, 600), (1280, 720)):
             m = vm.send(f"display mode {w} {h}", 3)
@@ -185,7 +185,7 @@ def main():
         m = vm.send("display mode 9000 9000", 3)
         check("mode 9000x9000 refused" in vm.since(m), "an impossible mode is refused")
         m = vm.send("display", 2)
-        check("1024x768" in vm.since(m), "back to 1024x768 after a refused mode")
+        check("1280x720" in vm.since(m), "back to 1280x720 after a refused mode")
         check("FATAL" not in vm.output() and "RISC-V EXCEPTION" not in vm.output(), "no kernel faults")
     finally:
         vm.stop()

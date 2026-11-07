@@ -28,10 +28,13 @@ import test_input as ti  # noqa: E402
 
 harness = ti.harness
 failures = []
-W, H = 1024, 768
+W, H = 1280, 720
 BG, BORDER, TITLE_BG, TITLE_FG = 0x080D1A, 0x334155, 0x1E293B, 0xE2E8F0     # include/theme.h
 B, T = 2, 20
 COLS, ROWS = 100, 40
+# The console window is placed at 40,40 and clamped above the task bar (desktop.c clamp):
+# at 1280x720 a 664-high window ends up at y = 720 - 24 - 664 = 32.
+CON_X, CON_Y = 40, min(40, H - 24 - (2 * 2 + 20 + ROWS * 16))
 TITLE = "YesOS Console"
 TITLE_OFF_BG, TITLE_OFF_FG, CLOSE_RGB, PAPER, CLOSE = 0x0F172A, 0xE2E8F0, 0xEF4444, 0x0F172A, 14
 GLYPH_RGB = 0xE2E8F0                            # the minimise bar and the close X
@@ -245,8 +248,8 @@ def stage2(tmpdir):
     try:
         check(vm.wait_for("YesOS [", 90), "stage 2: second boot")
         s = Session(vm)
-        s.point(1000, 750)
-        con = Win(0, 40, 40, COLS, ROWS, TITLE, closable=False)
+        s.point(1000, 710)
+        con = Win(0, CON_X, CON_Y, COLS, ROWS, TITLE, closable=False)
         s.clear_terminal()
 
         def screen(wins, focus, label):
@@ -288,7 +291,7 @@ def stage2(tmpdir):
         t = ti.Terminal(COLS * 8, ROWS * 16)
         for b in vm.raw()[s.cut:]:
             t.put(b)
-        line_y = 40 + B + T + t.row * 16                    # the line being typed on, on the screen
+        line_y = CON_Y + B + T + t.row * 16                    # the line being typed on, on the screen
         ny = line_y - B - T - 8                             # its text area starts half a line above it
         s.drag(w1.x + 60, w1.y + 10, 60 + 60, ny + 10)
         w1.x, w1.y = 60, ny
@@ -339,40 +342,42 @@ def main():
     try:
         check(vm.wait_for("YesOS [", 90), "system boots with a display, keyboard and tablet")
         out = vm.output()
-        check("[ OK ] WINDOWS          : desktop, the console in a window at 40,40" in out,
-              "boot summary: the console in a window at 40,40")
+        check(f"[ OK ] WINDOWS          : desktop, the console in a window at {CON_X},{CON_Y}" in out,
+              f"boot summary: the console in a window at {CON_X},{CON_Y}")
         check("[ OK ] TERMINAL         : console on the screen, 100x40 characters" in out,
               "boot summary: the console is 100x40 characters")
         ww, wh = 2 * B + COLS * 8, 2 * B + T + ROWS * 16
-        check(status(vm) == (40, 40, ww, wh, COLS, ROWS, 0, 0), f"desktop status: window {ww}x{wh} at 40,40")
+        check(status(vm) == (CON_X, CON_Y, ww, wh, COLS, ROWS, 0, 0), f"desktop status: window {ww}x{wh} at {CON_X},{CON_Y}")
 
         s = Session(vm)
-        s.point(900, 740)                                    # on the background, out of the way
+        s.point(900, 650)                                    # on the background, out of the way
         s.clear_terminal()
         ti.type_us(vm, "qq typed in the window")
         vm.tap("ret")
         time.sleep(1)
-        compare(vm.screendump(shot), desktop(W, H, 40, 40, COLS, ROWS, s.client(), s.ptr),
+        compare(vm.screendump(shot), desktop(W, H, CON_X, CON_Y, COLS, ROWS, s.client(), s.ptr),
                 "desktop, window frame, title and console")
 
-        # drag by the title bar: +150, +30 (the window is 664 high: y <= 80 keeps it above the task bar)
-        s.drag(300, 50, 450, 80)
+        # drag by the title bar: +150, -20 (the window is 664 high and already at the lowest y
+        # that keeps it above the task bar, so it can only go up)
+        NX, NY = CON_X + 150, CON_Y - 20
+        s.drag(300, CON_Y + 10, 450, CON_Y - 10)
         st = status(vm)
-        check(st is not None and st[:2] == (190, 70) and st[7] == 1,
-              f"dragged by the title bar to 190,70 ({st})")
+        check(st is not None and st[:2] == (NX, NY) and st[7] == 1,
+              f"dragged by the title bar to {NX},{NY} ({st})")
         s.clear_terminal()                                   # the status line above went into the window
-        compare(vm.screendump(shot), desktop(W, H, 190, 70, COLS, ROWS, s.client(), s.ptr),
+        compare(vm.screendump(shot), desktop(W, H, NX, NY, COLS, ROWS, s.client(), s.ptr),
                 "after the drag: window moved whole, background repainted")
 
         # a press in the text area or on the background does not drag
         s.drag(400, 400, 600, 500)
-        s.drag(100, 700, 50, 600)
+        s.drag(100, 600, 50, 500)
         st = status(vm)
-        check(st is not None and st[:2] == (190, 70) and st[7] == 1,
+        check(st is not None and st[:2] == (NX, NY) and st[7] == 1,
               f"presses outside the title bar move nothing ({st})")
 
         # dragged far right and down: stops with the window whole on the screen
-        s.drag(260, 80, 1023, 767)
+        s.drag(NX + 70, NY + 10, W - 1, H - 1)
         st = status(vm)
         check(st is not None and st[:2] == (W - ww, H - TASKBAR_H - wh),
               f"clamped at {W - ww},{H - TASKBAR_H - wh}, above the task bar ({st})")
@@ -409,7 +414,7 @@ def main():
         # off: the console takes the whole screen; on: the window again
         m = vm.send("desktop off", 1.5)
         m = vm.send("term", 1)
-        check("on, 128x48 characters at 0,0" in vm.since(m), "desktop off: the console takes the whole screen")
+        check(f"on, {W // 8}x{H // 16} characters at 0,0" in vm.since(m), "desktop off: the console takes the whole screen")
         vm.send("desktop on", 1.5)
         st = status(vm)
         check(st is not None and st[:2] == (3, 3), f"desktop on: the window where it was ({st})")

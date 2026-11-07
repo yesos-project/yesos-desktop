@@ -33,7 +33,7 @@ import yesos_harness as harness  # noqa: E402
 import gen_font  # noqa: E402
 
 failures = []
-W, H = 1024, 768
+W, H = 1280, 720
 FONT = gen_font.load()
 
 
@@ -494,7 +494,7 @@ def main():
         vm.tap("ret")
         time.sleep(1)
         m = vm.send("term", 1)
-        st = re.search(r"Terminal: on, 128x48 characters at 0,0, cursor at (\d+),(\d+); \d+ characters drawn, (\d+) scrolls, (\d+) dropped",
+        st = re.search(rf"Terminal: on, {W // 8}x{H // 16} characters at 0,0, cursor at (\d+),(\d+); \d+ characters drawn, (\d+) scrolls, (\d+) dropped",
                        vm.since(m))
         check(st is not None and st.group(4) == "0", f"term status: {st.group(0) if st else vm.since(m)!r}")
 

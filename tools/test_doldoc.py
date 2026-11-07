@@ -45,7 +45,7 @@ import redsea_injector  # noqa: E402
 
 harness = ti.harness
 failures = []
-W, H = 1024, 768
+W, H = 1280, 720
 COLS, ROWS = 72, 24
 VIEW_H = (ROWS - 1) * 16
 ST_BG, ST_FG = 0x080D1A, 0xE2E8F0                     # include/theme.h
@@ -682,8 +682,8 @@ def main():
     try:
         check(vm.wait_for("YesOS [", 90), "system boots with display, keyboard and tablet")
         s = tw.Session(vm)
-        s.point(1000, 750)
-        con = tw.Win(0, 40, 40, tw.COLS, tw.ROWS, tw.TITLE, closable=False)
+        s.point(1000, 710)
+        con = tw.Win(0, tw.CON_X, tw.CON_Y, tw.COLS, tw.ROWS, tw.TITLE, closable=False)
         s.clear_terminal()
 
         def screen(wins, focus, label):

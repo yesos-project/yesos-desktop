@@ -63,7 +63,7 @@ def main():
     try:
         check(vm.wait_for("YesOS [", 90), "system boots with a display, keyboard and tablet")
         s = tw.Session(vm)
-        s.point(1000, 750)
+        s.point(1000, 650)
         s.clear_terminal()
         vm.send("help", 2)                                    # more lines than the window: it scrolls
 
@@ -85,23 +85,23 @@ def main():
         feed(split)
         t.resize(60, 10)
         feed(len(raw))
-        con = tw.Win(0, 40, 40, 60, 10, tw.TITLE, closable=False)
+        con = tw.Win(0, tw.CON_X, tw.CON_Y, 60, 10, tw.TITLE, closable=False)
         con.content = t.picture()
         compare(vm.screendump(shot), tw.compose(W, H, [con], 0, s.ptr),
                 "the console shrunk: the last rows kept, cut at 60 columns, the grip drawn")
-        check(size_of(vm, 0) == (40, 40, 60, 10), f"window list: the console at 40,40, 60x10 ({size_of(vm, 0)})")
+        check(size_of(vm, 0) == (tw.CON_X, tw.CON_Y, 60, 10), f"window list: the console at {tw.CON_X},{tw.CON_Y}, 60x10 ({size_of(vm, 0)})")
 
         # --- the console: grow by dragging its grip -----------------------------
         feed(len(vm.raw()))                                       # the `window list` output, at 60x10
         gx, gy = con.x + con.w - B - 6, con.y + con.h - B - 6
         s.drag(gx, gy, gx + 80, gy + 48, steps=8)
-        s.point(1000, 750)
+        s.point(1000, 650)
         time.sleep(0.5)
         t.resize(70, 13)
-        con = tw.Win(0, 40, 40, 70, 13, tw.TITLE, closable=False)
+        con = tw.Win(0, tw.CON_X, tw.CON_Y, 70, 13, tw.TITLE, closable=False)
         con.content = t.picture()
         compare(vm.screendump(shot), tw.compose(W, H, [con], 0, s.ptr), "the console grown by its grip, text kept")
-        check(size_of(vm, 0) == (40, 40, 70, 13), f"dragging the grip 80 x 48 pixels: 70x13 ({size_of(vm, 0)})")
+        check(size_of(vm, 0) == (tw.CON_X, tw.CON_Y, 70, 13), f"dragging the grip 80 x 48 pixels: 70x13 ({size_of(vm, 0)})")
         feed(len(vm.raw()))
 
         # --- a plain window -------------------------------------------------------------

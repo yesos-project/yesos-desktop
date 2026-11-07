@@ -34,7 +34,7 @@ import redsea_injector  # noqa: E402
 
 harness = ti.harness
 failures = []
-W, H = 1024, 768
+W, H = 1280, 720
 FCOLS, FROWS, VCOLS, VROWS = 48, 20, 72, 24
 TEXT, SEL_BG, SEL_FG, ST_BG, ST_FG = 0xE2E8F0, 0x1E293B, 0x38BDF8, 0x080D1A, 0xE2E8F0     # include/theme.h
 
@@ -210,8 +210,8 @@ def main():
         vm.send("mkdir /docs", 1)
         vm.send(f"write /docs/hola.txt {hola}", 1)
         s = tw.Session(vm)
-        s.point(1000, 750)
-        con = tw.Win(0, 40, 40, tw.COLS, tw.ROWS, tw.TITLE, closable=False)
+        s.point(1000, 710)
+        con = tw.Win(0, tw.CON_X, tw.CON_Y, tw.COLS, tw.ROWS, tw.TITLE, closable=False)
         s.clear_terminal()
 
         def screen(wins, focus, label):

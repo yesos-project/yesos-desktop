@@ -97,7 +97,7 @@ def main():
         vm.send("pci", 2)
         vm.send("fsck quick", 3)
         vm.send("input layout es", 1)
-        vm.pointer(int(760 * 32767 / 1023) + 1, int(220 * 32767 / 767) + 1)
+        vm.pointer(int(760 * 32767 / 1279) + 1, int(220 * 32767 / 719) + 1)
         time.sleep(1)
         img = vm.screendump(os.path.join(tmp, "shot.ppm"))
         os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)

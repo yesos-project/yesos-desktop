@@ -70,7 +70,7 @@ def main():
         check(vm.wait_for("YesOS [", 90), "system boots with a display, keyboard and tablet")
         s = tw.Session(vm)
         s.point(1000, 600)
-        con = tw.Win(0, 40, 40, tw.COLS, tw.ROWS, tw.TITLE, closable=False)
+        con = tw.Win(0, tw.CON_X, tw.CON_Y, tw.COLS, tw.ROWS, tw.TITLE, closable=False)
         vm.send("window new 30 6 Notes", 1.5)
         vm.send("window new 30 6 Second", 1.5)
         w1, w2 = tw.Win(1, 120, 80, 30, 6, "Notes"), tw.Win(2, 152, 112, 30, 6, "Second")
