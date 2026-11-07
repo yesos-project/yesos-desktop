@@ -146,8 +146,10 @@ def main():
             time.sleep(0.5)
             img = vm.screendump(shot)
             got = img[cy:cy + CH, cx:cx + CW]
-            diff = int(np.count_nonzero(np.any(got != paint_canvas(), axis=2)))
-            check(diff == 0, f"its window shows the last frame pixel for pixel ({diff} pixel(s) differ)")
+            # the contents' bottom corners are rounded (test_window's coverage): compared where fully opaque
+            opaque = tw.coverage(CW, tw.T + CH)[tw.T:] == 255
+            diff = int(np.count_nonzero(np.any(got != paint_canvas(), axis=2) & opaque))
+            check(diff == 0, f"its window shows the last frame pixel for pixel, but for the rounded corners ({diff} pixel(s) differ)")
             check(windows(vm).get(wid, ("",))[0] == "PAINT.HQ (finished)", "the title says \"PAINT.HQ (finished)\"")
             vm.send(f"window close {wid}", 1)
 

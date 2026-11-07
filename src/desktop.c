@@ -5,6 +5,7 @@
 #include "desktop.h"
 #include "doldoc.h"
 #include "display.h"
+#include "frame.h"
 #include "terminal.h"
 #include "font.h"
 #include "kprintf.h"
@@ -78,10 +79,33 @@ static U0 set_size(Window* w, U32 cols, U32 rows) {
     w->h = 2 * WIN_BORDER + WIN_TITLE_H + rows * FONT_HEIGHT;
 }
 
-static U32 close_x(const Window* w) { return w->w - WIN_BORDER - WIN_CLOSE_SIZE - 3; }   // relative to the window
-static U32 close_y(U0) { return WIN_BORDER + 3; }
-static U32 min_x(const Window* w) {                // the minimise box, left of the close box
-    return w->closable ? close_x(w) - WIN_CLOSE_SIZE - 4 : w->w - WIN_BORDER - WIN_CLOSE_SIZE - 3;
+// The title bar's buttons, left to right: minimise, maximise (drawn; it does nothing yet) and close if the
+// window has one. Their centres are WIN_BTN_STEP apart, the last WIN_BTN_RIGHT from the right edge, on the
+// title bar's middle line; a button that would reach the left corner is left out. Returns how many, with
+// their kinds and centres (from the window's left).
+enum { BTN_MIN, BTN_MAX, BTN_CLOSE };
+#define BTN_CY (WIN_BORDER + WIN_TITLE_H / 2)
+static U32 title_buttons(const Window* w, U32* kind, I32* cx) {
+    U32 all = w->closable ? 3 : 2, n = 0;
+    for (U32 k = 0; k < all; k++) {
+        I32 c = (I32)w->w - WIN_BTN_RIGHT - WIN_BTN_STEP * (I32)(all - 1 - k);
+        if (c - WIN_BTN_R < FRAME_RADIUS) continue;
+        kind[n] = k;
+        cx[n++] = c;
+    }
+    return n;
+}
+
+// The button whose hit box (WIN_BTN_HIT square round its centre) holds (rx, ry), relative to the
+// window: its kind, or -1.
+static I32 button_at(const Window* w, I32 rx, I32 ry) {
+    U32 kind[3];
+    I32 cx[3];
+    U32 n = title_buttons(w, kind, cx);
+    if (ry < BTN_CY - WIN_BTN_HIT / 2 || ry >= BTN_CY + WIN_BTN_HIT / 2) return -1;
+    for (U32 k = 0; k < n; k++)
+        if (rx >= cx[k] - WIN_BTN_HIT / 2 && rx < cx[k] + WIN_BTN_HIT / 2) return (I32)kind[k];
+    return -1;
 }
 
 // ---- the task bar ------------------------------------------------------------------
@@ -110,10 +134,13 @@ static U0 draw_taskbar(Surface* v, I32 rx, I32 ry) {
     I32 ty = usable_h() - ry;
     if (ty >= v->h || ty + TASKBAR_H <= 0) return;
     surf_fill(v, -rx, ty, (I32)d->width, TASKBAR_H, TASKBAR_BG);
-    {                                               // Start
+    {                                               // Start: a one-pixel outline, its label centred
         I32 sx = TASK_GAP - rx, sy = ty + (TASKBAR_H - TASK_BTN_H) / 2;
         const char* t = "Start";
-        surf_fill(v, sx, sy, START_BTN_W, TASK_BTN_H, START_BG);
+        surf_fill(v, sx, sy, START_BTN_W, 1, START_LINE);
+        surf_fill(v, sx, sy + TASK_BTN_H - 1, START_BTN_W, 1, START_LINE);
+        surf_fill(v, sx, sy, 1, TASK_BTN_H, START_LINE);
+        surf_fill(v, sx + START_BTN_W - 1, sy, 1, TASK_BTN_H, START_LINE);
         I32 tx = sx + (START_BTN_W - 5 * FONT_WIDTH) / 2;
         for (; *t; t++, tx += FONT_WIDTH)
             surf_glyph(v, tx, sy + (TASK_BTN_H - FONT_HEIGHT) / 2, (U32)(U8)*t, START_TEXT, 0, FALSE);
@@ -131,7 +158,7 @@ static U0 draw_taskbar(Surface* v, I32 rx, I32 ry) {
         I32 tx = bx + 4;
         for (I32 left = (bw - 8) / FONT_WIDTH; left > 0 && *t; left--, tx += FONT_WIDTH)
             surf_glyph(v, tx, by + (TASK_BTN_H - FONT_HEIGHT) / 2, font_utf8_next(&t),
-                       w->minimized ? TASK_MIN_TEXT : TASK_TEXT, 0, FALSE);
+                       w->minimized ? TASK_MIN_TEXT : on ? TASK_ON_TEXT : TASK_TEXT, 0, FALSE);
     }
 }
 
@@ -155,39 +182,43 @@ static Window* task_at(I32 x, I32 y) {
 
 // ---- composing -----------------------------------------------------------------
 
-// Window w drawn on view v, whose (0, 0) is the screen's (rx, ry).
+// Window w drawn on view v, whose (0, 0) is the screen's (rx, ry): its shadow, its frame (frame.c), the
+// title, the buttons, the contents and the grip.
 static U0 draw_window(Surface* v, const Window* w, I32 rx, I32 ry) {
     I32 X = w->x - rx, Y = w->y - ry, W = (I32)w->w, H = (I32)w->h;
-    if (X >= v->w || Y >= v->h || X + W <= 0 || Y + H <= 0) return;
+    if (X - FRAME_SHADOW >= v->w || Y - FRAME_SHADOW >= v->h || X + W + FRAME_SHADOW <= 0 || Y + H + FRAME_SHADOW <= 0) return;
     Bool focused = w->id == g.focus;
-    surf_fill(v, X, Y, W, WIN_BORDER, WIN_BORDER_RGB);
-    surf_fill(v, X, Y + H - WIN_BORDER, W, WIN_BORDER, WIN_BORDER_RGB);
-    surf_fill(v, X, Y + WIN_BORDER, WIN_BORDER, H - 2 * WIN_BORDER, WIN_BORDER_RGB);
-    surf_fill(v, X + W - WIN_BORDER, Y + WIN_BORDER, WIN_BORDER, H - 2 * WIN_BORDER, WIN_BORDER_RGB);
-    surf_fill(v, X + WIN_BORDER, Y + WIN_BORDER, W - 2 * WIN_BORDER, WIN_TITLE_H,
-              focused ? WIN_TITLE_RGB : WIN_TITLE_OFF_RGB);
-    // The title: as many whole characters as fit before the boxes.
-    I32 room = W - 2 * WIN_BORDER - 6 - (w->closable ? WIN_CLOSE_SIZE + 6 : 6) - (WIN_CLOSE_SIZE + 4);
+    wframe_shadow(v, X, Y, W, H);
+    wframe_body(v, X, Y, W, H, focused);
+    U32 kind[3];
+    I32 cx[3];
+    U32 n = title_buttons(w, kind, cx);
+    // The title: as many whole characters as fit, ending 4 pixels before the first button's hit box.
+    I32 limit = n ? cx[0] - WIN_BTN_HIT / 2 - 4 : W - WIN_TITLE_X;
     const char* t = w->title;
-    I32 tx = X + WIN_BORDER + 6, ty = Y + WIN_BORDER + (WIN_TITLE_H - FONT_HEIGHT) / 2;
-    for (I32 n = room / FONT_WIDTH; n > 0 && *t; n--, tx += FONT_WIDTH)
+    I32 tx = X + WIN_TITLE_X, ty = Y + WIN_BORDER + (WIN_TITLE_H - FONT_HEIGHT) / 2;
+    for (I32 c = (limit - WIN_TITLE_X) / FONT_WIDTH; c > 0 && *t; c--, tx += FONT_WIDTH)
         surf_glyph(v, tx, ty, font_utf8_next(&t), focused ? WIN_TITLE_TEXT : WIN_TITLE_OFF_TEXT, 0, FALSE);
-    {                                               // the minimise box: a bar near its bottom
-        I32 mx = X + (I32)min_x(w), my = Y + (I32)close_y();
-        surf_fill(v, mx, my, WIN_CLOSE_SIZE, WIN_CLOSE_SIZE, WIN_MIN_RGB);
-        surf_fill(v, mx + 3, my + 9, 8, 2, WIN_GLYPH_RGB);
-    }
-    if (w->closable) {
-        I32 bx = X + (I32)close_x(w), by = Y + (I32)close_y();
-        surf_fill(v, bx, by, WIN_CLOSE_SIZE, WIN_CLOSE_SIZE, WIN_CLOSE_RGB);
-        for (I32 i = 3; i <= 10; i++) {             // an X, two pixels wide
-            surf_fill(v, bx + i, by + i, 2, 1, WIN_GLYPH_RGB);
-            surf_fill(v, bx + 12 - i, by + i, 2, 1, WIN_GLYPH_RGB);
+    for (U32 k = 0; k < n; k++) {                   // round buttons, each with a small dark glyph
+        I32 bx = X + cx[k], by = Y + BTN_CY;
+        surf_circle(v, bx, by, WIN_BTN_R, kind[k] == BTN_MIN ? WIN_MIN_RGB : kind[k] == BTN_MAX ? WIN_MAX_RGB : WIN_CLOSE_RGB);
+        if (kind[k] == BTN_MIN) {                   // a bar
+            surf_fill(v, bx - 3, by - 1, 6, 2, WIN_GLYPH_RGB);
+        } else if (kind[k] == BTN_MAX) {            // a square outline
+            surf_fill(v, bx - 3, by - 3, 6, 1, WIN_GLYPH_RGB);
+            surf_fill(v, bx - 3, by + 2, 6, 1, WIN_GLYPH_RGB);
+            surf_fill(v, bx - 3, by - 2, 1, 4, WIN_GLYPH_RGB);
+            surf_fill(v, bx + 2, by - 2, 1, 4, WIN_GLYPH_RGB);
+        } else {                                    // an X
+            for (I32 i = 0; i < 6; i++) {
+                surf_fill(v, bx - 3 + i, by - 3 + i, 1, 1, WIN_GLYPH_RGB);
+                surf_fill(v, bx + 2 - i, by - 3 + i, 1, 1, WIN_GLYPH_RGB);
+            }
         }
     }
-    surf_blit(v, X + WIN_BORDER, Y + WIN_BORDER + WIN_TITLE_H, &w->content);
-    if (w->resizable) {                             // the grip: three diagonals in the contents' corner
-        I32 gx = X + W - WIN_BORDER - 1, gy = Y + H - WIN_BORDER - 1;
+    wframe_contents(v, X, Y, W, H, &w->content);
+    if (w->resizable) {                             // the grip: three diagonals near the contents' corner
+        I32 gx = X + W - WIN_BORDER - 1 - WIN_GRIP_INSET, gy = Y + H - WIN_BORDER - 1 - WIN_GRIP_INSET;
         for (I32 d = 3; d < WIN_GRIP; d += 4)
             for (I32 i = 0; i <= d; i++) surf_fill(v, gx - i, gy - (d - i), 1, 1, WIN_BORDER_RGB);
     }
@@ -238,7 +269,12 @@ static U0 compose(I32 x, I32 y, I32 w, I32 h) {
     g.composed_px += (U64)v.w * v.h;
 }
 
-static U0 compose_window(const Window* w) { compose(w->x, w->y, (I32)w->w, (I32)w->h); }
+// A window's place, size, order or focus changed: its rectangle and the shadow round it (compose clips
+// to the screen). A change of its contents only (content_damage, desktop_show) composes just them.
+static U0 compose_frame(I32 x, I32 y, I32 w, I32 h) {
+    compose(x - FRAME_SHADOW, y - FRAME_SHADOW, w + 2 * FRAME_SHADOW, h + 2 * FRAME_SHADOW);
+}
+static U0 compose_window(const Window* w) { compose_frame(w->x, w->y, (I32)w->w, (I32)w->h); }
 static U0 compose_title(const Window* w) { compose(w->x, w->y, (I32)w->w, WIN_BORDER + WIN_TITLE_H); }
 static U0 compose_taskbar(U0) { compose(0, usable_h(), (I32)display_state()->width, TASKBAR_H); }
 
@@ -297,7 +333,7 @@ Bool desktop_resize(U32 id, U32 cols, U32 rows) {
     I32 x0 = ox < w->x ? ox : w->x, y0 = oy < w->y ? oy : w->y;
     I32 x1 = ox + ow > w->x + (I32)w->w ? ox + ow : w->x + (I32)w->w;
     I32 y1 = oy + oh > w->y + (I32)w->h ? oy + oh : w->y + (I32)w->h;
-    compose(x0, y0, x1 - x0, y1 - y0);
+    compose_frame(x0, y0, x1 - x0, y1 - y0);
     display_end();
     return TRUE;
 }
@@ -347,7 +383,7 @@ U0 desktop_front(U32 id) {
     Window* old = desktop_window(g.focus);
     g.focus = id;
     display_begin();
-    if (old && old != w) compose_title(old);
+    if (old && old != w) compose_window(old);       // its border and title change colour
     compose_window(w);
     compose_taskbar();
     display_end();
@@ -363,7 +399,7 @@ Bool desktop_minimize(U32 id) {
     if (g.focus == id) {                            // the focus goes to the window now on top
         Window* t = top_shown();
         g.focus = t ? t->id : 0;
-        if (t) compose_title(t);
+        if (t) compose_window(t);
     }
     compose_window(w);
     compose_taskbar();
@@ -388,7 +424,7 @@ U0 desktop_move(U32 id, I32 x, I32 y) {
     w->y = y;
     g.moves++;
     display_begin();                                // one pointer lift for both parts
-    compose(ox, oy, (I32)w->w, (I32)w->h);
+    compose_frame(ox, oy, (I32)w->w, (I32)w->h);
     compose_window(w);
     display_end();
 }
@@ -440,9 +476,9 @@ Bool desktop_close(U32 id) {
     if (g.focus == id) {
         Window* t = top_shown();
         g.focus = t ? t->id : 0;
-        if (t) compose_title(t);
+        if (t) compose_window(t);
     }
-    compose(ox, oy, ow, oh);
+    compose_frame(ox, oy, ow, oh);
     compose_taskbar();
     display_end();
     return TRUE;
@@ -495,6 +531,7 @@ U0 desktop_init(U0) {
     g.focus = 0;
     g.con_cols = WIN_COLS;
     g.con_rows = WIN_ROWS;
+    if (!wframe_init()) kprintf("desktop: no memory for the window frames: square corners, no shadows\n");
     desktop_enable(TRUE);
 }
 
@@ -529,13 +566,13 @@ U0 desktop_pointer(I32 x, I32 y, U32 buttons) {
         Window* w = window_at(x, y);
         if (!w) return;
         if (w != top() || g.focus != w->id) desktop_front(w->id);
-        I32 rx = x - w->x, ry = y - w->y;
-        if (w->closable && rx >= (I32)close_x(w) && rx < (I32)close_x(w) + WIN_CLOSE_SIZE &&
-            ry >= (I32)close_y() && ry < (I32)close_y() + WIN_CLOSE_SIZE) {
+        I32 rx = x - w->x, ry = y - w->y, b = button_at(w, rx, ry);
+        if (b == BTN_CLOSE) {
             desktop_close(w->id);
-        } else if (rx >= (I32)min_x(w) && rx < (I32)min_x(w) + WIN_CLOSE_SIZE &&
-                   ry >= (I32)close_y() && ry < (I32)close_y() + WIN_CLOSE_SIZE) {
+        } else if (b == BTN_MIN) {
             desktop_minimize(w->id);
+        } else if (b == BTN_MAX) {
+            // drawn; maximising comes later
         } else if (w->resizable && rx >= (I32)w->w - WIN_BORDER - WIN_GRIP && rx < (I32)w->w - WIN_BORDER &&
                    ry >= (I32)w->h - WIN_BORDER - WIN_GRIP && ry < (I32)w->h - WIN_BORDER) {
             // The grip: the pointer's offset from the bottom-right corner is kept.
@@ -767,7 +804,7 @@ static Bool desktop_run(const char* cmd) {
 }
 
 static U0 desktop_help(U0) {
-    kprintf("  Desktop (windows: drag by the title bar, close with the box, a press brings to the front)\n");
+    kprintf("  Desktop (windows: drag by the title bar, close with the red button, a press brings to the front)\n");
     kprintf("    desktop [status]   desktop on   desktop off   desktop move <x> <y>\n");
     kprintf("    window [list]   window new <cols> <rows> <title>   window text <id> <col> <row> <rrggbb> <text>\n");
     kprintf("    window front <id>   window move <id> <x> <y>   window size <id> <cols> <rows>   window close <id>\n");

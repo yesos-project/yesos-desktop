@@ -12,7 +12,8 @@
 #                   from the window (virtio keyboard and tablet) or this terminal
 #   make test       run tools/test_desktop.py, test_audio.py, test_display.py,
 #                   test_input.py, test_window.py, test_files.py, test_fileops.py,
-#                   test_apps.py, test_resize.py, test_taskbar.py, test_surface_host.py, test_doldoc_host.py,
+#                   test_apps.py, test_resize.py, test_taskbar.py, test_surface_host.py, test_frame_host.py,
+#                   test_doldoc_host.py,
 #                   test_doldoc.py, test_services.py, test_player_audio.py, test_launcher.py, test_player.py,
 #                   test_app_logic.py
 # Exit QEMU: Ctrl-A X
@@ -37,7 +38,7 @@ run-gui: $(ELF) yesos_disk.img
 	qemu-system-riscv64 $(QEMU_CPU) $(QEMU_DISK) $(QEMU_AUDIO) $(QEMU_SCREEN) -kernel $(ELF) \
 		-display $(UI) -serial mon:stdio
 
-TESTS = test_desktop test_audio test_display test_input test_window test_surface_host test_files test_fileops test_apps test_resize test_taskbar test_doldoc_host test_doldoc test_services test_player_audio test_launcher test_player test_app_logic
+TESTS = test_desktop test_audio test_display test_input test_window test_surface_host test_frame_host test_files test_fileops test_apps test_resize test_taskbar test_doldoc_host test_doldoc test_services test_player_audio test_launcher test_player test_app_logic
 test: $(ELF)
 	@fail=0; for t in $(TESTS); do echo "== $$t"; python3 tools/$$t.py || fail=1; done; exit $$fail
 

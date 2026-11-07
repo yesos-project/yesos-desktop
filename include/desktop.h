@@ -5,34 +5,49 @@
 #include "surface.h"
 #include "theme.h"
 
-// The desktop: a plain background and windows that overlap. Window 0 holds
+// The desktop: the wallpaper and windows that overlap. Window 0 holds
 // the console (the on-screen terminal) and cannot be closed; others are
 // made with `window new`. Each window keeps its contents in its own buffer
 // off the screen; the screen is composed from them, only where something
-// changed: background, the windows from the bottom up, the pointer on top.
+// changed: wallpaper, the windows (shadow, frame, contents) from the bottom up,
+// the task bar, the pointer on top.
 // A press on a window brings it to the front and gives it the focus; its
-// title bar drags it; the box at the right of the title bar closes it.
+// title bar drags it; the round button at the right of the title bar closes it.
 // Windows always stay whole on the screen. Keys go to the focused window
 // if it has a program that takes them (the file browser), else to the
 // console. A resizable window has a grip in the bottom-right corner of its
 // contents: dragging it (or `window size`) changes its size in whole
 // characters; the pixels that still fit are kept and its program re-lays
-// itself out (on_resize). The box left of the close box minimises a window;
+// itself out (on_resize). The button left of the maximise button minimises a window
+// (maximise is drawn and does nothing yet). Windows have rounded corners and a shadow (frame.h);
 // the task bar along the bottom of the screen has a Start button at its left and a button for every window
 // (in the order they were opened): a press restores a minimised window,
 // minimises the focused one, or brings another to the front. Windows never
 // cover the task bar.
 
-#define WIN_BORDER          2
-#define WIN_TITLE_H         20
-#define WIN_BORDER_RGB      THEME_BORDER
-#define WIN_TITLE_RGB       THEME_RAISED    // focused
-#define WIN_TITLE_TEXT      THEME_TEXT
-#define WIN_TITLE_OFF_RGB   THEME_CARD      // not focused
-#define WIN_TITLE_OFF_TEXT  THEME_TEXT
+#define WIN_BORDER          1
+#define WIN_TITLE_H         26
+#define WIN_BORDER_RGB      THEME_BORDER    // focused (frame.c)
+#define WIN_BORDER_OFF_RGB  0x141C2E        // not focused
+#define WIN_TITLE_TOP       THEME_RAISED    // the title bar's gradient, focused: top to bottom
+#define WIN_TITLE_BOTTOM    THEME_CARD
+#define WIN_TITLE_OFF_TOP   0x141C2E        // not focused
+#define WIN_TITLE_OFF_BOTTOM 0x0A0F1D
+#define WIN_TITLE_TEXT      0xFFFFFF
+#define WIN_TITLE_OFF_TEXT  THEME_MUTED
+#define WIN_HILITE_RGB      0xFFFFFF        // one line along the title bar's top
+#define WIN_HILITE_ALPHA    40
+#define WIN_HILITE_INSET    8               // from the window's left and right edges
+#define WIN_TITLE_X         10              // the title text, from the window's left edge
+// The title bar's round buttons, left to right: minimise, maximise, close (if the window has one).
+#define WIN_BTN_R           6
+#define WIN_BTN_STEP        18              // between their centres
+#define WIN_BTN_RIGHT       20              // the last centre from the window's right edge
+#define WIN_BTN_HIT         14              // the hit box: a square this wide round the centre
+#define WIN_MIN_RGB         THEME_EMERALD
+#define WIN_MAX_RGB         THEME_AMBER
 #define WIN_CLOSE_RGB       THEME_RUBY
-#define WIN_GLYPH_RGB       THEME_TEXT      // the bar of the minimise box, the X of the close box
-#define WIN_CLOSE_SIZE      14
+#define WIN_GLYPH_RGB       THEME_DEEP      // the small dark glyph on each
 #define WIN_PAPER           THEME_CARD      // contents of a new window
 #define WIN_TITLE_MAX       40
 #define WIN_MAX             8
@@ -42,20 +57,22 @@
 #define WIN_X0              40              // the console's first position
 #define WIN_Y0              40
 #define WIN_GRIP            12              // the resize grip: the contents' last 12 x 12 pixels
-#define WIN_MIN_RGB         THEME_BORDER    // the minimise box (a light bar in it)
+#define WIN_GRIP_INSET      2               // its diagonals start this far in, clear of the rounded corner
 #define TASKBAR_H           24
-#define TASKBAR_BG          THEME_CARD
+#define TASKBAR_BG          THEME_DEEP
 #define TASK_BTN_W          150             // at most; narrower when many windows are open
 #define TASK_BTN_H          20
 #define TASK_GAP            4
-#define TASK_ON_BG          THEME_BORDER    // the focused window's button
 #define TASK_BG             THEME_RAISED
-#define TASK_MIN_BG         THEME_DEEP      // a minimised window's button
+#define TASK_ON_BG          THEME_RAISED    // the focused window's button
 #define TASK_TEXT           THEME_TEXT
+#define TASK_ON_TEXT        THEME_ACCENT
+#define TASK_MIN_BG         THEME_DEEP      // a minimised window's button
 #define TASK_MIN_TEXT       THEME_TEXT
-#define START_BTN_W         64              // the Start button, at the left of the task bar
-#define START_BG            THEME_EMERALD
-#define START_TEXT          THEME_DEEP
+#define START_BTN_W         64              // the Start button, at the left of the task bar: an outline
+#define START_BG            TASKBAR_BG
+#define START_LINE          THEME_ACCENT
+#define START_TEXT          THEME_ACCENT
 #define WIN_MIN_COLS        16
 #define WIN_MIN_ROWS        3
 

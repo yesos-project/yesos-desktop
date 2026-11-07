@@ -15,6 +15,8 @@ import sys
 import tempfile
 import time
 
+import numpy as np
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import test_input as ti  # noqa: E402
@@ -98,7 +100,16 @@ def main():
         # The console's text is taken from the screenshot itself: test_window
         # checks it; here the browser and the frames are under test.
         con.content = img[tw.CON_Y + tw.B + tw.T:tw.CON_Y + tw.B + tw.T + tw.ROWS * 16, tw.CON_X + tw.B:tw.CON_X + tw.B + tw.COLS * 8].copy()
-        compare(img, tw.compose(W, H, [con, br], 1, s.ptr), "F5: 'Copy a.txt to: b.txt_' in the status line")
+        want = tw.compose(W, H, [con, br], 1, s.ptr)
+        # That copy already carries the browser's shadow and shows through its rounded corners: the console's
+        # contents outside the browser's opaque part are taken as they are (shadow and corners: test_window).
+        y0, x0 = tw.CON_Y + tw.B + tw.T, tw.CON_X + tw.B
+        keep = np.zeros(img.shape[:2], bool)
+        keep[y0:y0 + tw.ROWS * 16, x0:x0 + tw.COLS * 8] = True
+        inside = keep[br.y:br.y + br.h, br.x:br.x + br.w]
+        inside &= tw.coverage(br.w, br.h) < 255
+        want[keep] = img[keep]
+        compare(img, want, "F5: 'Copy a.txt to: b.txt_' in the status line")
         vm.send("term on", 1)
         vm.tap("ret")
         time.sleep(0.5)

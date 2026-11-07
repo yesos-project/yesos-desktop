@@ -464,8 +464,7 @@ def run(vm, shot, d_files=None):
         time.sleep(1.5)
         r1 = repaints(vm)
         check(r1 > r0, f"visible and playing: the bar is repainted (dd_repaints {r0} -> {r1})")
-        mx = win.x + win.w - tw.B - tw.CLOSE - 3 - (tw.CLOSE + 4) + 7
-        click(mx, win.y + tw.B + 3 + 7, 1.0)
+        click(*tw.min_box(win), 1.0)
         check(tl.windows(vm)[pid][4] == ", minimized", "the minimise box minimises the player")
         f0 = audio_counts(vm)
         r0 = repaints(vm)

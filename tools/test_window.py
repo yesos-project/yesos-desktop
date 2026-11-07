@@ -7,12 +7,16 @@ from the console. Stage 2 (a second boot): several windows overlap; presses
 bring them to the front and give the focus, the close box closes, text
 typed into the console while other windows cover it shows only where the
 console is visible, at most 8 windows. Every screenshot is compared pixel for pixel with the
-picture computed here: background, border, title bar and title, the
-console text (replayed from the serial stream by test_input.Terminal), the
-pointer on top. Also: a press outside the title bar does not drag, the
-window stays whole on the screen, `desktop off`/`on`, and a mode change.
+picture computed here: the wallpaper, then each window's shadow, its frame with rounded corners
+(coverage and shadow derived from the rules below, with test_surface_host's models), title bar,
+title and round buttons, the console text (replayed from the serial stream by
+test_input.Terminal), the task bar, the pointer on top. Also: a press outside the title bar does
+not drag, the window stays whole on the screen with its shadow cut at the edge (Review Focus 1),
+a front window's shadow on the back one is put back exactly after moving and closing (2), the
+minimum size keeps the title clear of the buttons (3), `desktop off`/`on`, and a mode change.
 Non-zero exit status on failure.
 """
+import math
 import os
 import re
 import shutil
@@ -30,20 +34,220 @@ import test_surface_host as tsh  # noqa: E402     # the models of the surface pr
 harness = ti.harness
 failures = []
 W, H = 1280, 720
-BG, BORDER, TITLE_BG, TITLE_FG = 0x080D1A, 0x334155, 0x1E293B, 0xE2E8F0     # include/theme.h
-WALL_RING, WALL_RADII, WALL_TEXT, WALL_TOP, WALL_BOTTOM = 0x14243B, (160, 320, 480), "YesOS Desktop", BG, 0x0F172A   # THEME_DEEP, THEME_CARD
-B, T = 2, 20
-COLS, ROWS = 100, 40
-# The console window is placed at 40,40 and clamped above the task bar (desktop.c clamp):
-# at 1280x720 a 664-high window ends up at y = 720 - 24 - 664 = 32.
-CON_X, CON_Y = 40, min(40, H - 24 - (2 * 2 + 20 + ROWS * 16))
-TITLE = "YesOS Console"
-TITLE_OFF_BG, TITLE_OFF_FG, CLOSE_RGB, PAPER, CLOSE = 0x0F172A, 0xE2E8F0, 0xEF4444, 0x0F172A, 14
-GLYPH_RGB = 0xE2E8F0                            # the minimise bar and the close X
-MIN_RGB, TASKBAR_H, TASKBAR_BG, TASK_BTN_W, TASK_BTN_H, TASK_GAP = 0x334155, 24, 0x0F172A, 150, 20, 4
-TASK_ON_BG, TASK_BG, TASK_MIN_BG, TASK_TEXT, TASK_MIN_TEXT = 0x334155, 0x1E293B, 0x080D1A, 0xE2E8F0, 0xE2E8F0
-START_BTN_W, START_BG, START_TEXT = 64, 0x10B981, 0x080D1A
+BG, BORDER, TITLE_FG = 0x080D1A, 0x334155, 0xFFFFFF       # THEME_DEEP, THEME_BORDER (include/theme.h)
+RAISED, CARD, TEXT, MUTED, ACCENT = 0x1E293B, 0x0F172A, 0xE2E8F0, 0x64748B, 0x38BDF8
+RUBY, AMBER, EMERALD = 0xEF4444, 0xF59E0B, 0x10B981
+WALL_RING, WALL_RADII, WALL_TEXT, WALL_TOP, WALL_BOTTOM = 0x14243B, (160, 320, 480), "YesOS Desktop", BG, CARD   # THEME_DEEP, THEME_CARD
+# The frame (include/frame.h, include/desktop.h): rounded corners of radius 8, a soft shadow 12 pixels wide.
+R, S, SHADOW_A = 8, 12, 130                     # FRAME_RADIUS, FRAME_SHADOW, FRAME_SHADOW_ALPHA
+B, T = 1, 26                                    # WIN_BORDER, WIN_TITLE_H
+TITLE_TOP, TITLE_BOTTOM, TITLE_OFF_TOP, TITLE_OFF_BOTTOM = RAISED, CARD, 0x141C2E, 0x0A0F1D
+BORDER_OFF, TITLE_OFF_FG = 0x141C2E, MUTED
+HILITE_RGB, HILITE_A, HILITE_INSET = 0xFFFFFF, 40, 8
+TITLE_X = 10                                    # the title text, from the window's left edge
+BTN_R, BTN_STEP, BTN_RIGHT, BTN_HIT = 6, 18, 20, 14
+BTN_CY = B + T // 2                             # the buttons' centre line, from the window's top
+MIN_RGB, MAX_RGB, CLOSE_RGB, GLYPH_RGB = EMERALD, AMBER, RUBY, BG
+GRIP_INSET = 2                                  # the grip's diagonals, drawn 2 pixels in from the contents' corner
+PAPER = CARD
+FIT_MARGIN = 32                                 # desktop.c fit(): the text area leaves 16 pixels round the window
+TASKBAR_H, TASK_BTN_W, TASK_BTN_H, TASK_GAP = 24, 150, 20, 4
+TASKBAR_BG, TASK_BG, TASK_ON_BG, TASK_MIN_BG = BG, RAISED, RAISED, BG
+TASK_TEXT, TASK_ON_TEXT, TASK_MIN_TEXT = TEXT, ACCENT, TEXT
+START_BTN_W, START_LINE, START_TEXT = 64, ACCENT, ACCENT
 TASK_X0 = TASK_GAP + START_BTN_W + TASK_GAP     # the window buttons start after the Start button
+COLS = 100
+# The console's rows: 40 wanted, as many as fit above the task bar with the margin (desktop.c fit).
+ROWS = min(40, (H - TASKBAR_H - 2 * B - T - FIT_MARGIN) // 16)
+# The console window is placed at 40,40 and clamped above the task bar (desktop.c clamp).
+CON_X, CON_Y = 40, min(40, H - TASKBAR_H - (2 * B + T + ROWS * 16))
+TITLE = "YesOS Console"
+
+
+# ---------------------------------------------------------------- packed pixels
+
+def pack(img):
+    """(h, w, 3) uint8 -> (h, w) int64 0xRRGGBB, the form of the surface models (test_surface_host)."""
+    return (img[..., 0].astype(np.int64) << 16) | (img[..., 1].astype(np.int64) << 8) | img[..., 2].astype(np.int64)
+
+
+def unpack(surf):
+    img = np.zeros(surf.shape + (3,), np.uint8)
+    img[..., 0], img[..., 1], img[..., 2] = (surf >> 16) & 255, (surf >> 8) & 255, surf & 255
+    return img
+
+
+def fill(surf, x, y, w, h, rgb):
+    c = tsh.clipbox(surf.shape[1], surf.shape[0], x, y, x + w, y + h)
+    if c:
+        surf[c[1]:c[3], c[0]:c[2]] = rgb
+
+
+# ---------------------------------------------------------------- the frame model (from the rules)
+
+def _corner():
+    """The corner's coverage, R x R: as surf_circle, 4 x 4 samples, a circle of radius R round the point (R, R);
+    row dy, column dx counted from the corner. Opacity = samples inside * 255 / 16."""
+    return np.array([[tsh.circle_cover(i, j, R, R, R) * 255 // 16 for i in range(R)] for j in range(R)], np.int64)
+
+
+CORNER = _corner()
+
+
+def coverage(w, h):
+    """The opacity of each pixel of a w x h rectangle with rounded corners: a pixel whose distances to the nearest
+    vertical and horizontal edges, dx and dy, are both below R takes CORNER[dy][dx]; every other pixel 255."""
+    dx = np.minimum(np.arange(w), w - 1 - np.arange(w))
+    dy = np.minimum(np.arange(h), h - 1 - np.arange(h))
+    DX, DY = np.meshgrid(dx, dy)
+    cov = np.full((h, w), 255, np.int64)
+    m = (DX < R) & (DY < R)
+    cov[m] = CORNER[DY[m], DX[m]]
+    return cov
+
+
+def shadow_alpha(cx, cy):
+    """The shadow at a pixel cx, cy pixels (along x and y) from the rectangle R inside the window's: its distance
+    to the rounded rectangle is d = isqrt(cx^2 + cy^2) - R (0 inside); below S the opacity is
+    SHADOW_A * (S - d)^2 / S^2, black, offset 0."""
+    d = max(0, math.isqrt(cx * cx + cy * cy) - R)
+    return SHADOW_A * (S - d) ** 2 // (S * S) if d < S else 0
+
+
+SHADOW = np.array([[shadow_alpha(cx, cy) for cx in range(R + S + 1)] for cy in range(R + S + 1)], np.int64)
+
+
+def m_shadow(surf, x, y, w, h):
+    """frame.c wframe_shadow: every pixel within S of the window (x, y, w, h) darkened by shadow_alpha; clipped."""
+    c = tsh.clipbox(surf.shape[1], surf.shape[0], x - S, y - S, x + w + S, y + h + S)
+    if not c or w <= 0 or h <= 0:
+        return
+    x0, y0, x1, y1 = c
+    px, py = np.arange(x0, x1), np.arange(y0, y1)
+    cx = np.maximum(np.maximum(x + R - px, px - (x + w - 1 - R)), 0)
+    cy = np.maximum(np.maximum(y + R - py, py - (y + h - 1 - R)), 0)
+    CX, CY = np.meshgrid(np.minimum(cx, R + S), np.minimum(cy, R + S))
+    surf[y0:y1, x0:x1] = tsh.blend(surf[y0:y1, x0:x1], 0, SHADOW[CY, CX])
+
+
+def title_colours(focused):
+    """The title bar's T rows: the gradient (surf_gradient_v's rule) from top to bottom."""
+    col = np.zeros((T, 1), np.int64)
+    top, bottom = (TITLE_TOP, TITLE_BOTTOM) if focused else (TITLE_OFF_TOP, TITLE_OFF_BOTTOM)
+    tsh.m_gradient(1, T, col, 0, 0, 1, T, top, bottom)
+    return col[:, 0]
+
+
+def m_frame(surf, x, y, w, h, focused, content=None):
+    """frame.c wframe_body and wframe_contents: the border colour through the window's rounded rectangle, then
+    the inside (the rectangle B in, rounded the same) through its own coverage: the title gradient and the
+    contents (packed, (h - 2B - T) x (w - 2B)); then the highlight line along the title's first row, inset
+    HILITE_INSET from both sides. Clipped to the surface."""
+    c = tsh.clipbox(surf.shape[1], surf.shape[0], x, y, x + w, y + h)
+    if not c:
+        return
+    x0, y0, x1, y1 = c
+    dst = np.zeros((h, w), np.int64)
+    dst[y0 - y:y1 - y, x0 - x:x1 - x] = surf[y0:y1, x0:x1]
+    dst = tsh.blend(dst, BORDER if focused else BORDER_OFF, coverage(w, h))
+    iw, ih = w - 2 * B, h - 2 * B
+    inner = np.zeros((ih, iw), np.int64)
+    inner[:T, :] = title_colours(focused)[:, None]
+    cov = coverage(iw, ih)
+    if content is not None:
+        inner[T:, :] = content
+    else:
+        cov[T:, :] = 0
+    dst[B:B + ih, B:B + iw] = tsh.blend(dst[B:B + ih, B:B + iw], inner, cov)
+    if w - 2 * HILITE_INSET > 0:
+        dst[B, HILITE_INSET:w - HILITE_INSET] = tsh.blend(dst[B, HILITE_INSET:w - HILITE_INSET], HILITE_RGB, HILITE_A)
+    surf[y0:y1, x0:x1] = dst[y0 - y:y1 - y, x0 - x:x1 - x]
+
+
+def buttons(win):
+    """The title bar's buttons, left to right: minimise, maximise (drawn, inert), close when the window has one;
+    centres BTN_STEP apart, the last BTN_RIGHT from the right edge. A button that would reach the left
+    corner is left out. [(kind, centre x from the window's left)]"""
+    kinds = ["min", "max"] + (["close"] if win.closable else [])
+    n = len(kinds)
+    out = []
+    for k, kind in enumerate(kinds):
+        cx = win.w - BTN_RIGHT - BTN_STEP * (n - 1 - k)
+        if cx - BTN_R >= R:
+            out.append((kind, cx))
+    return out
+
+
+def title_chars(win):
+    """How many characters of the title are drawn: whole ones, ending 4 pixels before the first button's hit box."""
+    bt = buttons(win)
+    limit = bt[0][1] - BTN_HIT // 2 - 4 if bt else win.w - TITLE_X
+    return max(0, limit - TITLE_X) // 8
+
+
+def button_centre(win, kind):
+    """The button's centre on the screen (the middle of its 14 x 14 hit box), or None."""
+    for k, cx in buttons(win):
+        if k == kind:
+            return win.x + cx, win.y + BTN_CY
+    return None
+
+
+def close_box(win):
+    return button_centre(win, "close")
+
+
+def min_box(win):
+    return button_centre(win, "min")
+
+
+def max_box(win):
+    return button_centre(win, "max")
+
+
+def draw_button(surf, kind, cx, cy):
+    """A round button of radius BTN_R round the point (cx, cy) and its small dark glyph."""
+    tsh.m_circle(surf.shape[1], surf.shape[0], surf, cx, cy, BTN_R, {"min": MIN_RGB, "max": MAX_RGB, "close": CLOSE_RGB}[kind])
+    if kind == "min":                               # a bar
+        fill(surf, cx - 3, cy - 1, 6, 2, GLYPH_RGB)
+    elif kind == "max":                             # a square outline, 6 x 6
+        fill(surf, cx - 3, cy - 3, 6, 1, GLYPH_RGB)
+        fill(surf, cx - 3, cy + 2, 6, 1, GLYPH_RGB)
+        fill(surf, cx - 3, cy - 2, 1, 4, GLYPH_RGB)
+        fill(surf, cx + 2, cy - 2, 1, 4, GLYPH_RGB)
+    else:                                           # an X
+        for i in range(6):
+            fill(surf, cx - 3 + i, cy - 3 + i, 1, 1, GLYPH_RGB)
+            fill(surf, cx + 2 - i, cy - 3 + i, 1, 1, GLYPH_RGB)
+
+
+def grip_pixels(X, Y, W_, H_):
+    """The resize grip: three diagonals, GRIP_INSET in from the contents' bottom-right corner."""
+    gx, gy = X + W_ - B - 1 - GRIP_INSET, Y + H_ - B - 1 - GRIP_INSET
+    return [(gx - i, gy - (d - i)) for d in (3, 7, 11) for i in range(d + 1)]
+
+
+def put_glyph_p(surf, x, y, cp, color):
+    g = ti.glyph(cp)
+    for r in range(16):
+        for c in range(8):
+            if g[r] & (0x80 >> c) and 0 <= y + r < surf.shape[0] and 0 <= x + c < surf.shape[1]:
+                surf[y + r, x + c] = color
+
+
+def draw_window(surf, win, focus):
+    """desktop.c draw_window: shadow, body, title, buttons, contents, grip."""
+    X, Y, W_, H_ = win.x, win.y, win.w, win.h
+    on = win.id == focus
+    m_shadow(surf, X, Y, W_, H_)
+    m_frame(surf, X, Y, W_, H_, on, pack(win.content))
+    for i, ch in enumerate(win.title[:title_chars(win)]):
+        put_glyph_p(surf, X + TITLE_X + 8 * i, Y + B + (T - 16) // 2, ord(ch), TITLE_FG if on else TITLE_OFF_FG)
+    for kind, cx in buttons(win):
+        draw_button(surf, kind, X + cx, Y + BTN_CY)
+    if win.resizable:
+        for gx, gy in grip_pixels(X, Y, W_, H_):
+            surf[gy, gx] = BORDER
 
 
 _wall_cache = {}
@@ -58,8 +262,7 @@ def wallpaper(w, h):
         tsh.m_gradient(w, h, surf, 0, 0, w, h, WALL_TOP, WALL_BOTTOM)
         for r in WALL_RADII:
             tsh.m_ring(w, h, surf, w // 2, h // 2, r, WALL_RING, 255)
-        img = np.zeros((h, w, 3), np.uint8)
-        img[..., 0], img[..., 1], img[..., 2] = (surf >> 16) & 255, (surf >> 8) & 255, surf & 255
+        img = unpack(surf)
         x, y = w // 2 - len(WALL_TEXT) * 8 // 2, h // 2 + 40 - 8       # text 8x16, its middle 40 below the centre
         for ch in WALL_TEXT:
             put_glyph(img, x, y, ord(ch), BORDER)
@@ -73,16 +276,8 @@ def task_btn_w(screen_w, n):
     return min(TASK_BTN_W, (screen_w - START_BTN_W - 2 * TASK_GAP) // n - TASK_GAP) if n else TASK_BTN_W
 
 
-def min_box(img, X, Y, W_, closable):
-    """The minimise box: left of the close box (where the close box would be without one)."""
-    mx = X + W_ - B - CLOSE - 3 - ((CLOSE + 4) if closable else 0)
-    my = Y + B + 3
-    img[my:my + CLOSE, mx:mx + CLOSE] = ti.rgb(MIN_RGB)
-    img[my + 9:my + 11, mx + 3:mx + 11] = ti.rgb(GLYPH_RGB)
-
-
 def taskbar(img, wins, focus):
-    """desktop.c draw_taskbar: a button per window in id order."""
+    """desktop.c draw_taskbar: Start outlined at the left, then a button per window in id order."""
     h, w = img.shape[:2]
     uh = h - TASKBAR_H
     img[uh:h, :] = ti.rgb(TASKBAR_BG)
@@ -91,22 +286,27 @@ def taskbar(img, wins, focus):
     order = sorted(wins, key=lambda x: x.id)
     bw = task_btn_w(w, len(order))
     by = uh + (TASKBAR_H - TASK_BTN_H) // 2
-    img[by:by + TASK_BTN_H, TASK_GAP:TASK_GAP + START_BTN_W] = ti.rgb(START_BG)      # Start, its label centred
+    sx = TASK_GAP                                   # Start: a one-pixel outline, its label centred
+    img[by, sx:sx + START_BTN_W] = ti.rgb(START_LINE)
+    img[by + TASK_BTN_H - 1, sx:sx + START_BTN_W] = ti.rgb(START_LINE)
+    img[by:by + TASK_BTN_H, sx] = ti.rgb(START_LINE)
+    img[by:by + TASK_BTN_H, sx + START_BTN_W - 1] = ti.rgb(START_LINE)
     for i, ch in enumerate("Start"):
-        put_glyph(img, TASK_GAP + (START_BTN_W - 40) // 2 + 8 * i, by + 2, ord(ch), START_TEXT)
+        put_glyph(img, sx + (START_BTN_W - 40) // 2 + 8 * i, by + 2, ord(ch), START_TEXT)
     for k, win in enumerate(order):
         bx = TASK_X0 + k * (bw + TASK_GAP)
         mini = getattr(win, "minimized", False)
         on = not mini and win is front and win.id == focus
         img[by:by + TASK_BTN_H, bx:bx + bw] = ti.rgb(TASK_MIN_BG if mini else TASK_ON_BG if on else TASK_BG)
         for i, ch in enumerate(win.title[:(bw - 8) // 8]):
-            put_glyph(img, bx + 4 + 8 * i, by + 2, ord(ch), TASK_MIN_TEXT if mini else TASK_TEXT)
+            put_glyph(img, bx + 4 + 8 * i, by + 2, ord(ch), TASK_MIN_TEXT if mini else TASK_ON_TEXT if on else TASK_TEXT)
 
 
 def check(cond, label):
-    print(("  PASS  " if cond else "  FAIL  ") + label)
+    print(("  PASS  " if cond else "  FAIL  ") + label, flush=True)
     if not cond:
         failures.append(label)
+    return cond
 
 
 def compare(got, want, label):
@@ -123,35 +323,10 @@ def to_abs(p, size):
 
 
 def desktop(w, h, wx, wy, cols, rows, client, ptr):
-    img = wallpaper(w, h)
-    ww, wh = 2 * B + cols * 8, 2 * B + T + rows * 16
-    img[wy:wy + wh, wx:wx + ww] = ti.rgb(BORDER)
-    img[wy + B:wy + B + T, wx + B:wx + ww - B] = ti.rgb(TITLE_BG)
-    x = wx + B + 6
-    min_box(img, wx, wy, ww, False)
-    for ch in TITLE:
-        g = ti.glyph(ord(ch))
-        for r in range(16):
-            for c in range(8):
-                if g[r] & (0x80 >> c):
-                    img[wy + B + 2 + r, x + c] = ti.rgb(TITLE_FG)
-        x += 8
-    img[wy + B + T:wy + B + T + rows * 16, wx + B:wx + B + cols * 8] = client
-    grip(img, wx, wy, ww, wh)
-
-    class _Con:
-        id, title, minimized = 0, TITLE, False
-    taskbar(img, [_Con()], 0)
-    ti.draw_arrow(img, *ptr)
-    return img
-
-
-def grip(img, X, Y, W_, H_):
-    """The resize grip of a resizable window: three diagonals in the contents' bottom-right corner."""
-    gx, gy = X + W_ - B - 1, Y + H_ - B - 1
-    for d in (3, 7, 11):
-        for i in range(d + 1):
-            img[gy - (d - i), gx - i] = ti.rgb(BORDER)
+    """The console alone, focused, at (wx, wy)."""
+    con = Win(0, wx, wy, cols, rows, TITLE, closable=False)
+    con.content = client
+    return compose(w, h, [con], 0, ptr)
 
 
 class Session:
@@ -225,34 +400,27 @@ def put_glyph(img, x, y, cp, color):
 
 def compose(w, h, wins, focus, ptr):
     """Same as compose() in src/desktop.c, for the whole screen; wins bottom to top."""
-    img = wallpaper(w, h)
+    surf = pack(wallpaper(w, h))
     for win in wins:
-        if win.minimized:
-            continue
-        X, Y, W_, H_ = win.x, win.y, win.w, win.h
-        on = win.id == focus
-        img[Y:Y + H_, X:X + W_] = ti.rgb(BORDER)
-        img[Y + B:Y + B + T, X + B:X + W_ - B] = ti.rgb(TITLE_BG if on else TITLE_OFF_BG)
-        room = W_ - 2 * B - 6 - (CLOSE + 6 if win.closable else 6) - (CLOSE + 4)
-        for i, ch in enumerate(win.title[:room // 8]):
-            put_glyph(img, X + B + 6 + 8 * i, Y + B + 2, ord(ch), TITLE_FG if on else TITLE_OFF_FG)
-        min_box(img, X, Y, W_, win.closable)
-        if win.closable:
-            bx, by = X + W_ - B - CLOSE - 3, Y + B + 3
-            img[by:by + CLOSE, bx:bx + CLOSE] = ti.rgb(CLOSE_RGB)
-            for i in range(3, 11):
-                img[by + i, bx + i:bx + i + 2] = ti.rgb(GLYPH_RGB)
-                img[by + i, bx + 12 - i:bx + 14 - i] = ti.rgb(GLYPH_RGB)
-        img[Y + B + T:Y + B + T + win.rows * 16, X + B:X + B + win.cols * 8] = win.content
-        if win.resizable:
-            grip(img, X, Y, W_, H_)
+        if not win.minimized:
+            draw_window(surf, win, focus)
+    img = unpack(surf)
     taskbar(img, wins, focus)
     ti.draw_arrow(img, *ptr)
     return img
 
 
-def close_box(win):
-    return win.x + win.w - B - CLOSE - 3 + 7, win.y + B + 3 + 7
+def model_selfcheck():
+    """The model's own geometry: what the C relies on, checked once from the rules."""
+    # the inside's corner pixels that are not fully covered all lie in the outer corner (where the border is drawn)
+    ok = all(CORNER[j][R - 1] == 255 and CORNER[R - 1][j] == 255 for j in range(R))
+    check(ok, "model: the corner's last row and column are fully covered (the inside's corners sit on the border's)")
+    w = Win(9, 0, 0, 16, 3, "x")
+    cov = coverage(w.w - 2 * B, w.h - 2 * B)
+    check(all(cov[gy - B, gx - B] == 255 for gx, gy in grip_pixels(0, 0, w.w, w.h)),
+          "model: every grip pixel lies where the contents are fully opaque")
+    check(SHADOW[0][0] == SHADOW_A and SHADOW[0][R + 1] == SHADOW_A * (S - 1) ** 2 // (S * S) and SHADOW[0][R + S - 1] == 0,
+          "model: shadow 130 inside, 130*121/144 one pixel out, 0 at 12")
 
 
 def listing(vm):
@@ -336,6 +504,75 @@ def stage2(tmpdir):
         check("[WINDOW] 2 closed" in vm.since(m), "window close 2")
         screen([con], 0, "only the console left, focused again")
 
+        def opened(m, title, cols, rows):
+            r = re.search(r'\[WINDOW\] (\d+) "' + re.escape(title) + r'" at (\d+),(\d+)', vm.since(m))
+            check(r is not None, f"window new: {title}")
+            return Win(int(r.group(1)), int(r.group(2)), int(r.group(3)), cols, rows, title) if r else None
+
+        # Review Focus 2: the front window's shadow falls on the back window's contents; moving the front
+        # window away, bringing the back one forward and closing the front one put every pixel back.
+        back = opened(vm.send("window new 40 10 Back", 1.5), "Back", 40, 10)
+        for row in (0, 1, 2, 5, 9):
+            vm.send(f"window text {back.id} 0 {row} e2e8f0 " + "#" * 40, 0.5)
+            back.text(0, row, 0xE2E8F0, "#" * 40)
+        front = opened(vm.send("window new 30 6 Front", 1.5), "Front", 30, 6)
+        fx, fy = front.x, front.y
+        check(back.x < fx - S and back.y < fy - S and fx < back.x + back.w and fy < back.y + back.h,
+              f"the front window ({fx},{fy}) overlaps the back one ({back.x},{back.y}) with room for its shadow")
+        with_shadow = compose(W, H, [con, back, front], front.id, (0, 0))
+        without = compose(W, H, [con, back], front.id, (0, 0))
+        ys, xs = np.nonzero(np.any(with_shadow[:H - TASKBAR_H] != without[:H - TASKBAR_H], axis=2))   # the task bar differs
+        outside = [(x, y) for x, y in zip(xs, ys) if not (fx <= x < fx + front.w and fy <= y < fy + front.h)]
+        check(len(outside) > 0 and all(fx - S < x < fx + front.w + S and fy - S < y < fy + front.h + S for x, y in outside) and
+              any(back.y + B + T <= y < back.y + back.h - B and back.x + B <= x < back.x + back.w - B for x, y in outside),
+              f"model: the front window's shadow darkens {len(outside)} pixels round it, some on the back window's contents")
+        screen([con, back, front], front.id, "Review Focus 2: the front window's shadow on the back window's contents")
+        s.point(*max_box(front))                            # the maximise button: drawn, does nothing yet
+        vm.button("left", True)
+        s.point(max_box(front)[0] + 40, max_box(front)[1] + 40)
+        vm.button("left", False)
+        time.sleep(0.3)
+        lst = {e[0]: (int(e[2]), int(e[3])) for e in listing(vm)}
+        check(lst.get(str(front.id)) == (fx, fy), f"a press on the maximise button neither maximises nor drags ({lst})")
+        vm.send(f"window move {front.id} 700 300", 1.5)
+        front.x, front.y = 700, 300
+        screen([con, back, front], front.id, "the front window moved away: the back window's contents restored exactly")
+        vm.send(f"window move {front.id} {fx} {fy}", 1.5)
+        front.x, front.y = fx, fy
+        screen([con, back, front], front.id, "moved back: its shadow on the back window again")
+        vm.send(f"window front {back.id}", 1.5)
+        screen([con, front, back], back.id, "the back window to the front: its shadow now falls on the other")
+        vm.send(f"window front {front.id}", 1.5)
+        screen([con, back, front], front.id, "and back again")
+        # across the console's right edge, so part of its shadow falls where only the wallpaper is (the back
+        # window that takes the focus and the console, whose output scrolls, are repainted anyway): closing
+        # it must repaint that too
+        front.x = con.x + con.w - 100
+        vm.send(f"window move {front.id} {front.x} {fy}", 1.5)
+        screen([con, back, front], front.id, "the front window across the console's right edge, its shadow on the wallpaper")
+        m = vm.send(f"window close {front.id}", 1.5)
+        check(f"[WINDOW] {front.id} closed" in vm.since(m), "the front window closed")
+        screen([con, back], back.id, "the front window closed: the back window, the console and the wallpaper restored exactly")
+
+        # Review Focus 3: at the minimum size the title stops before the buttons, which overlap neither
+        # each other nor the corners
+        long = "A long title, cut before the buttons"
+        small = opened(vm.send(f"window new 30 6 {long}", 1.5), long, 30, 6)
+        m = vm.send(f"window size {small.id} 5 1", 1.5)
+        check(f"[WINDOW] {small.id} is 16x3 characters" in vm.since(m), "asked for 5x1: the minimum, 16x3")
+        small = Win(small.id, small.x, small.y, 16, 3, long)
+        bt = buttons(small)
+        n = title_chars(small)
+        check(len(bt) == 3 and 0 < n < len(long) and TITLE_X + 8 * n <= bt[0][1] - BTN_R,
+              f"model: {n} characters of the title, ending at {TITLE_X + 8 * n}, before the first button at {bt[0][1] - BTN_R}")
+        check(all(bt[k + 1][1] - BTN_HIT // 2 >= bt[k][1] + BTN_HIT // 2 for k in range(len(bt) - 1)) and
+              bt[0][1] - BTN_R >= R and bt[-1][1] + BTN_R <= small.w - R,
+              "model: the three buttons and their hit boxes do not overlap, nor reach the corners")
+        screen([con, back, small], small.id, "Review Focus 3: the window at the minimum size, title cut, three buttons")
+        vm.send(f"window close {small.id}", 1)
+        vm.send(f"window close {back.id}", 1)
+        screen([con], 0, "both closed: only the console")
+
         for i in range(7):
             vm.send(f"window new 10 3 w{i}", 1)
         m = vm.send("window new 10 3 one too many", 1.5)
@@ -355,6 +592,7 @@ def stage2(tmpdir):
 
 
 def main():
+    model_selfcheck()
     tmpdir = tempfile.mkdtemp(prefix="yesos_window_")
     disk = os.path.join(tmpdir, "disk.img")
     qmp = os.path.join(tmpdir, "qmp.sock")
@@ -366,8 +604,8 @@ def main():
         out = vm.output()
         check(f"[ OK ] WINDOWS          : desktop, the console in a window at {CON_X},{CON_Y}" in out,
               f"boot summary: the console in a window at {CON_X},{CON_Y}")
-        check("[ OK ] TERMINAL         : console on the screen, 100x40 characters" in out,
-              "boot summary: the console is 100x40 characters")
+        check(f"[ OK ] TERMINAL         : console on the screen, {COLS}x{ROWS} characters" in out,
+              f"boot summary: the console is {COLS}x{ROWS} characters")
         ww, wh = 2 * B + COLS * 8, 2 * B + T + ROWS * 16
         check(status(vm) == (CON_X, CON_Y, ww, wh, COLS, ROWS, 0, 0), f"desktop status: window {ww}x{wh} at {CON_X},{CON_Y}")
 
@@ -380,8 +618,7 @@ def main():
         compare(vm.screendump(shot), desktop(W, H, CON_X, CON_Y, COLS, ROWS, s.client(), s.ptr),
                 "desktop, window frame, title and console")
 
-        # drag by the title bar: +150, -20 (the window is 664 high and already at the lowest y
-        # that keeps it above the task bar, so it can only go up)
+        # drag by the title bar: +150, -20
         NX, NY = CON_X + 150, CON_Y - 20
         s.drag(300, CON_Y + 10, 450, CON_Y - 10)
         st = status(vm)
@@ -448,6 +685,26 @@ def main():
         st = status(vm)
         check(st is not None and st[:2] == (3, 3), f"console restored from its button ({st})")
 
+        # Review Focus 1: dragged past each edge and corner, the window stops whole on the screen and its
+        # shadow and corners are cut at the screen's edge (the framebuffer's bounds: test_frame_host.py)
+        mx, my = W - ww, H - TASKBAR_H - wh                 # the farthest the window can go
+        wx, wy = 3, 3
+        for label, (px, py), (ex, ey) in (("left edge", (0, None), (0, None)), ("top edge", (None, 0), (None, 0)),
+                                          ("right edge", (W - 1, None), (mx, None)), ("bottom edge", (None, H - 1), (None, my)),
+                                          ("top-left corner", (0, 0), (0, 0)), ("top-right corner", (W - 1, 0), (mx, 0)),
+                                          ("bottom-right corner", (W - 1, H - 1), (mx, my)), ("bottom-left corner", (0, H - 1), (0, my))):
+            gx, gy = wx + 200, wy + B + 10                  # a point of the title bar, clear of the buttons
+            s.drag(gx, gy, gx if px is None else px, gy if py is None else py, steps=4)
+            ex, ey = wx if ex is None else ex, wy if ey is None else ey
+            st = status(vm)
+            check(st is not None and st[:2] == (ex, ey), f"dragged past the {label}: stops at {ex},{ey} ({st})")
+            wx, wy = (st[0], st[1]) if st else (ex, ey)
+            s.clear_terminal()
+            compare(vm.screendump(shot), desktop(W, H, wx, wy, COLS, ROWS, s.client(), s.ptr),
+                    f"past the {label}: frame, corners and shadow cut at the screen's edge")
+        m = vm.send("desktop move 3 3", 1.5)
+        check("window at 3,3" in vm.since(m), "desktop move 3 3")
+
         # off: the console takes the whole screen; on: the window again
         m = vm.send("desktop off", 1.5)
         m = vm.send("term", 1)
@@ -463,7 +720,7 @@ def main():
         check(st is not None and st[4:6] == (cols, rows) and st[0] + st[2] <= 800 and st[1] + st[3] <= 600 - TASKBAR_H,
               f"800x600: console {cols}x{rows}, window on the screen ({st})")
         shot2 = vm.screendump(shot)
-        yb = st[1] + st[3]                                   # the strip below the window, above the task bar
+        yb = st[1] + st[3] + S                               # the strip below the window's shadow, above the task bar
         compare(shot2[yb:600 - TASKBAR_H], wallpaper(800, 600)[yb:600 - TASKBAR_H],
                 "800x600: the wallpaper was built again for the new mode (gradient and rings)")
         check("FATAL" not in vm.output() and "RISC-V EXCEPTION" not in vm.output(), "no kernel faults")

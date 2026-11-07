@@ -337,8 +337,9 @@ def main():
         out = vm.output()
         check("[ OK ] INPUT            : virtio-input, 1 keyboard(s), 1 pointer(s), layout us" in out,
               "boot summary: one keyboard and one pointer")
-        check("[ OK ] TERMINAL         : console on the screen, 100x40 characters" in out,
-              "boot summary: console on the screen, 100x40 (in the desktop's window)")
+        # 100x39: 40 rows wanted, 39 fit above the task bar under the 26-pixel title bar (test_window ROWS)
+        check("[ OK ] TERMINAL         : console on the screen, 100x39 characters" in out,
+              "boot summary: console on the screen, 100x39 (in the desktop's window)")
         res = status(vm)
         check("QEMU Virtio Keyboard, keyboard" in res and "QEMU Virtio Tablet, tablet" in res,
               "input status names both devices")

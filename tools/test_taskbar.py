@@ -25,7 +25,7 @@ import test_window as tw  # noqa: E402
 
 harness = ti.harness
 failures = []
-W, H, B, CLOSE = tw.W, tw.H, tw.B, tw.CLOSE
+W, H, B = tw.W, tw.H, tw.B
 
 
 def check(cond, label):
@@ -47,10 +47,6 @@ def button(k, n):
 
 def start_button():
     return tw.TASK_GAP + tw.START_BTN_W // 2, H - tw.TASKBAR_H + tw.TASKBAR_H // 2
-
-
-def min_box(win):
-    return win.x + win.w - B - CLOSE - 3 - (CLOSE + 4) + 7, win.y + B + 3 + 7
 
 
 def states(vm):
@@ -90,7 +86,7 @@ def main():
 
         screen(wins, 2, "three windows, three task bar buttons, the newest focused")
 
-        press(*min_box(w2))
+        press(*tw.min_box(w2))
         w2.minimized = True
         st = states(vm)
         check(st.get(2, ("",) * 3)[2] == ", minimized" and st.get(1, ("",))[0] == ", focused",
