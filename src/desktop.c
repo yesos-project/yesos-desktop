@@ -23,6 +23,9 @@ static U32    s_last_buttons;
 static U32    s_click_id = 0xFFFFFFFF;      // the last press in a window's contents, for double clicks
 static I32    s_click_x, s_click_y;
 static U64    s_click_ms;
+// The wallpaper, the whole screen built once (3.6 MB at 1280x720, Malloc'd here and rebuilt on a mode
+// change); compose() copies the zone from it. px == NULL when Malloc failed: the zone is a flat THEME_DEEP.
+static Surface s_wall;
 
 DesktopState* desktop_state(U0) { return &g; }
 
@@ -190,6 +193,30 @@ static U0 draw_window(Surface* v, const Window* w, I32 rx, I32 ry) {
     }
 }
 
+// The wallpaper for the current mode: a THEME_DEEP to THEME_CARD gradient, three rings round the centre
+// and the watermark centred 40 pixels below it (its 16 pixel box 8 above that line).
+#define WALL_RING_RGB 0x14243B
+#define WALL_TEXT     "YesOS Desktop"
+static U0 build_wallpaper(U0) {
+    DisplayState* d = display_state();
+    if (!d->ready) return;
+    if (s_wall.px && s_wall.w == (I32)d->width && s_wall.h == (I32)d->height) return;   // built once per mode
+    if (s_wall.px) Free(s_wall.px);
+    s_wall = (Surface){ NULL, 0, 0, 0, NULL, NULL };
+    U32* px = (U32*)Malloc((size_t)d->width * d->height * 4);
+    if (!px) {
+        kprintf("desktop: no memory for the wallpaper, flat background\n");
+        return;
+    }
+    s_wall = (Surface){ px, (I32)d->width, (I32)d->height, d->width, NULL, NULL };
+    I32 cx = (I32)d->width / 2, cy = (I32)d->height / 2;
+    surf_gradient_v(&s_wall, 0, 0, s_wall.w, s_wall.h, THEME_DEEP, THEME_CARD);
+    surf_ring(&s_wall, cx, cy, 160, WALL_RING_RGB, 255);
+    surf_ring(&s_wall, cx, cy, 320, WALL_RING_RGB, 255);
+    surf_ring(&s_wall, cx, cy, 480, WALL_RING_RGB, 255);
+    surf_text(&s_wall, cx - (I32)StrLen(WALL_TEXT) * FONT_WIDTH / 2, cy + 40 - FONT_HEIGHT / 2, WALL_TEXT, THEME_BORDER);
+}
+
 // Put the screen rectangle (x, y, w, h) together again from the windows.
 static U0 compose(I32 x, I32 y, I32 w, I32 h) {
     DisplayState* d = display_state();
@@ -199,7 +226,12 @@ static U0 compose(I32 x, I32 y, I32 w, I32 h) {
     if (x < 0) x = 0;                               // the view's (0, 0) on the screen
     if (y < 0) y = 0;
     display_begin();
-    surf_fill(&v, 0, 0, v.w, v.h, DESKTOP_BG);
+    if (s_wall.px && s_wall.w == (I32)d->width && s_wall.h == (I32)d->height) {
+        Surface wv = surf_view(&s_wall, x, y, v.w, v.h);
+        surf_blit(&v, 0, 0, &wv);
+    } else {
+        surf_fill(&v, 0, 0, v.w, v.h, THEME_DEEP);
+    }
     for (U32 i = 0; i < s_nz; i++) if (!s_win[s_z[i]].minimized) draw_window(&v, &s_win[s_z[i]], x, y);
     draw_taskbar(&v, x, y);
     display_end();
@@ -430,6 +462,7 @@ static U0 layout(U0) {
     }
     for (U32 i = 0; i < WIN_MAX; i++) if (s_win[i].used) clamp(&s_win[i], &s_win[i].x, &s_win[i].y);
     g.dragging = g.resizing = FALSE;
+    build_wallpaper();
     display_begin();
     terminal_set_area(&con->content, 0, 0, con->cols, con->rows, TRUE);
     compose(0, 0, (I32)d->width, (I32)d->height);

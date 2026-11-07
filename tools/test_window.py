@@ -25,11 +25,13 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import test_input as ti  # noqa: E402
+import test_surface_host as tsh  # noqa: E402     # the models of the surface primitives
 
 harness = ti.harness
 failures = []
 W, H = 1280, 720
 BG, BORDER, TITLE_BG, TITLE_FG = 0x080D1A, 0x334155, 0x1E293B, 0xE2E8F0     # include/theme.h
+WALL_RING, WALL_RADII, WALL_TEXT, WALL_TOP, WALL_BOTTOM = 0x14243B, (160, 320, 480), "YesOS Desktop", BG, 0x0F172A   # THEME_DEEP, THEME_CARD
 B, T = 2, 20
 COLS, ROWS = 100, 40
 # The console window is placed at 40,40 and clamped above the task bar (desktop.c clamp):
@@ -42,6 +44,28 @@ MIN_RGB, TASKBAR_H, TASKBAR_BG, TASK_BTN_W, TASK_BTN_H, TASK_GAP = 0x334155, 24,
 TASK_ON_BG, TASK_BG, TASK_MIN_BG, TASK_TEXT, TASK_MIN_TEXT = 0x334155, 0x1E293B, 0x080D1A, 0xE2E8F0, 0xE2E8F0
 START_BTN_W, START_BG, START_TEXT = 64, 0x10B981, 0x080D1A
 TASK_X0 = TASK_GAP + START_BTN_W + TASK_GAP     # the window buttons start after the Start button
+
+
+_wall_cache = {}
+
+
+def wallpaper(w, h):
+    """desktop.c build_wallpaper: the DEEP to CARD gradient over the whole screen, rings of radius 160, 320
+    and 480 round the centre, the watermark centred 40 pixels below it. Built from the models of
+    surf_gradient_v and surf_ring (test_surface_host.py), so the maths is the one rule."""
+    if (w, h) not in _wall_cache:
+        surf = np.zeros((h, w), np.int64)
+        tsh.m_gradient(w, h, surf, 0, 0, w, h, WALL_TOP, WALL_BOTTOM)
+        for r in WALL_RADII:
+            tsh.m_ring(w, h, surf, w // 2, h // 2, r, WALL_RING, 255)
+        img = np.zeros((h, w, 3), np.uint8)
+        img[..., 0], img[..., 1], img[..., 2] = (surf >> 16) & 255, (surf >> 8) & 255, surf & 255
+        x, y = w // 2 - len(WALL_TEXT) * 8 // 2, h // 2 + 40 - 8       # text 8x16, its middle 40 below the centre
+        for ch in WALL_TEXT:
+            put_glyph(img, x, y, ord(ch), BORDER)
+            x += 8
+        _wall_cache[(w, h)] = img
+    return _wall_cache[(w, h)].copy()
 
 
 def task_btn_w(screen_w, n):
@@ -99,8 +123,7 @@ def to_abs(p, size):
 
 
 def desktop(w, h, wx, wy, cols, rows, client, ptr):
-    img = np.zeros((h, w, 3), np.uint8)
-    img[:] = ti.rgb(BG)
+    img = wallpaper(w, h)
     ww, wh = 2 * B + cols * 8, 2 * B + T + rows * 16
     img[wy:wy + wh, wx:wx + ww] = ti.rgb(BORDER)
     img[wy + B:wy + B + T, wx + B:wx + ww - B] = ti.rgb(TITLE_BG)
@@ -202,8 +225,7 @@ def put_glyph(img, x, y, cp, color):
 
 def compose(w, h, wins, focus, ptr):
     """Same as compose() in src/desktop.c, for the whole screen; wins bottom to top."""
-    img = np.zeros((h, w, 3), np.uint8)
-    img[:] = ti.rgb(BG)
+    img = wallpaper(w, h)
     for win in wins:
         if win.minimized:
             continue
@@ -411,6 +433,21 @@ def main():
         compare(vm.screendump(shot), desktop(W, H, 3, 3, COLS, ROWS, s.client(), s.ptr),
                 "after desktop bench: the same screen plus its output")
 
+        # the console minimised from its task bar button: the whole wallpaper shows, centre rings and watermark
+        def press_btn(x, y):
+            s.point(x, y)
+            vm.button("left", True)
+            vm.button("left", False)
+            time.sleep(0.5)
+            s.point(900, 650)
+        press_btn(TASK_X0 + 10, H - 12)
+        con = Win(0, 3, 3, COLS, ROWS, TITLE, closable=False)
+        con.minimized = True
+        compare(vm.screendump(shot), compose(W, H, [con], 0, s.ptr), "console minimised: the wallpaper whole")
+        press_btn(TASK_X0 + 10, H - 12)
+        st = status(vm)
+        check(st is not None and st[:2] == (3, 3), f"console restored from its button ({st})")
+
         # off: the console takes the whole screen; on: the window again
         m = vm.send("desktop off", 1.5)
         m = vm.send("term", 1)
@@ -425,6 +462,10 @@ def main():
         cols, rows = (800 - 2 * B - 32) // 8, (600 - TASKBAR_H - 2 * B - T - 32) // 16
         check(st is not None and st[4:6] == (cols, rows) and st[0] + st[2] <= 800 and st[1] + st[3] <= 600 - TASKBAR_H,
               f"800x600: console {cols}x{rows}, window on the screen ({st})")
+        shot2 = vm.screendump(shot)
+        yb = st[1] + st[3]                                   # the strip below the window, above the task bar
+        compare(shot2[yb:600 - TASKBAR_H], wallpaper(800, 600)[yb:600 - TASKBAR_H],
+                "800x600: the wallpaper was built again for the new mode (gradient and rings)")
         check("FATAL" not in vm.output() and "RISC-V EXCEPTION" not in vm.output(), "no kernel faults")
     finally:
         vm.stop()

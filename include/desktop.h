@@ -23,7 +23,6 @@
 // minimises the focused one, or brings another to the front. Windows never
 // cover the task bar.
 
-#define DESKTOP_BG          THEME_DEEP
 #define WIN_BORDER          2
 #define WIN_TITLE_H         20
 #define WIN_BORDER_RGB      THEME_BORDER
