@@ -18,8 +18,9 @@
 // console. A resizable window has a grip in the bottom-right corner of its
 // contents: dragging it (or `window size`) changes its size in whole
 // characters; the pixels that still fit are kept and its program re-lays
-// itself out (on_resize). The button left of the maximise button minimises a window
-// (maximise is drawn and does nothing yet). Windows have rounded corners and a shadow (frame.h);
+// itself out (on_resize). The button left of the maximise button minimises a window; the maximise
+// button (not shown on a window that cannot resize) makes it fill the screen above the task bar from (0, 0),
+// in whole characters, and a second press puts it back; dragging or resizing it clears that. Windows have rounded corners and a shadow (frame.h);
 // the task bar along the bottom of the screen has a Start button at its left and a button for every window
 // (in the order they were opened): a press restores a minimised window,
 // minimises the focused one, or brings another to the front. Windows never
@@ -105,6 +106,9 @@ struct Window {
     Bool    closable;
     Bool    resizable;
     Bool    minimized;                      // not drawn, no presses; its task bar button restores it
+    Bool    maximized;                      // fills the screen above the task bar; kept while minimised
+    I32     rx, ry;                         // where it was before it was maximised
+    U32     rcols, rrows;                   // and how large
     U32     paper;                          // colour of contents newly exposed by a resize
     char    title[WIN_TITLE_MAX];
     Surface content;                        // cols*8 x rows*16 pixels, off the screen
@@ -140,6 +144,7 @@ Bool          desktop_close(U32 id);        // FALSE for the console or an unkno
 U0            desktop_front(U32 id);        // to the top, focused
 U0            desktop_move(U32 id, I32 x, I32 y);   // clamped so it stays on the screen
 Bool          desktop_resize(U32 id, U32 cols, U32 rows);   // FALSE if not resizable; sizes clamped
+Bool          desktop_maximize(U32 id);     // toggles; FALSE if not resizable or out of memory (nothing changes)
 Bool          desktop_minimize(U32 id);     // FALSE if there is no such window
 Bool          desktop_restore(U32 id);      // shown again, in front, focused
 U0            desktop_pointer(I32 x, I32 y, U32 buttons);   // from the input driver

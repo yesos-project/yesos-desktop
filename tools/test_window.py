@@ -165,17 +165,24 @@ def m_frame(surf, x, y, w, h, focused, content=None):
 
 
 def buttons(win):
-    """The title bar's buttons, left to right: minimise, maximise (drawn, inert), close when the window has one;
-    centres BTN_STEP apart, the last BTN_RIGHT from the right edge. A button that would reach the left
-    corner is left out. [(kind, centre x from the window's left)]"""
+    """The title bar's buttons, left to right: minimise, maximise (only if the window can resize; else its
+    slot stays empty), close when the window has one; centres BTN_STEP apart, the last BTN_RIGHT from the
+    right edge. A button that would reach the left corner is left out. [(kind, centre x from the window's left)]"""
     kinds = ["min", "max"] + (["close"] if win.closable else [])
     n = len(kinds)
     out = []
     for k, kind in enumerate(kinds):
+        if kind == "max" and not win.resizable:
+            continue
         cx = win.w - BTN_RIGHT - BTN_STEP * (n - 1 - k)
         if cx - BTN_R >= R:
             out.append((kind, cx))
     return out
+
+
+def max_dims():
+    """desktop.c max_size: the frame fills the width and the screen above the task bar, in whole characters."""
+    return (W - 2 * B) // 8, (H - TASKBAR_H - 2 * B - T) // 16
 
 
 def title_chars(win):
@@ -423,6 +430,12 @@ def model_selfcheck():
           "model: shadow 130 inside, 130*121/144 one pixel out, 0 at 12")
 
 
+def flags(vm):
+    """window list: {id: the text after "characters"} (", focused", ", top", ", minimized", ", maximized")."""
+    m = vm.send("window list", 1.5)
+    return {int(i): rest for i, rest in re.findall(r"  (\d+): \".*?\" at -?\d+,-?\d+, \d+x\d+ pixels, \d+x\d+ characters([^\n\r]*)", vm.since(m))}
+
+
 def listing(vm):
     m = vm.send("window list", 1.5)
     return re.findall(r"  (\d+): \"(.*?)\" at (\d+),(\d+), (\d+)x(\d+) pixels, (\d+)x(\d+) characters(, focused)?(, top)?",
@@ -527,13 +540,93 @@ def stage2(tmpdir):
               any(back.y + B + T <= y < back.y + back.h - B and back.x + B <= x < back.x + back.w - B for x, y in outside),
               f"model: the front window's shadow darkens {len(outside)} pixels round it, some on the back window's contents")
         screen([con, back, front], front.id, "Review Focus 2: the front window's shadow on the back window's contents")
-        s.point(*max_box(front))                            # the maximise button: drawn, does nothing yet
-        vm.button("left", True)
-        s.point(max_box(front)[0] + 40, max_box(front)[1] + 40)
-        vm.button("left", False)
-        time.sleep(0.3)
-        lst = {e[0]: (int(e[2]), int(e[3])) for e in listing(vm)}
-        check(lst.get(str(front.id)) == (fx, fy), f"a press on the maximise button neither maximises nor drags ({lst})")
+        # Task 6: the maximise button and `window maximize`, with Review Focus 4
+        MC, MR = max_dims()
+        fid = front.id
+
+        def press(x, y):
+            s.point(x, y)
+            vm.button("left", True)
+            vm.button("left", False)
+            time.sleep(0.4)
+
+        def big(x=0, y=0):
+            return Win(fid, x, y, MC, MR, "Front")
+
+        def where(wid):
+            return {int(e[0]): (int(e[2]), int(e[3]), int(e[6]), int(e[7])) for e in listing(vm)}.get(wid)
+
+        check(MC == 159 and MR == 41, f"model: maximised is {MC}x{MR} characters (frame {2 * B + MC * 8}x{2 * B + T + MR * 16})")
+        press(*max_box(front))                              # by button
+        screen([con, back, big()], fid, "maximise button: fills the screen above the task bar from 0,0, shadow and corners")
+        check(where(fid) == (0, 0, MC, MR) and "maximized" in flags(vm)[fid],
+              f"maximised: at 0,0, {MC}x{MR}, listed as maximized ({where(fid)})")
+        press(*max_box(big()))                              # again: back
+        screen([con, back, front], fid, "second press: position and size restored, the back window's contents exact")
+        check(where(fid) == (fx, fy, 30, 6) and "maximized" not in flags(vm)[fid], f"restored: at {fx},{fy}, 30x6 ({where(fid)})")
+        m = vm.send(f"window maximize {fid}", 1.5)
+        check(f"[WINDOW] {fid} maximized, {MC}x{MR} characters at 0,0" in vm.since(m), "window maximize: reports 159x41 at 0,0")
+        screen([con, back, big()], fid, "window maximize: the same as the button")
+        m = vm.send(f"window maximize {fid}", 1.5)
+        check(f"[WINDOW] {fid} restored to 30x6 characters at {fx},{fy}" in vm.since(m), "window maximize again: restored")
+        screen([con, back, front], fid, "window maximize again: restored exactly")
+
+        # a drag that the screen's edge leaves nowhere to go (left and up from 0,0) still ends it
+        vm.send(f"window maximize {fid}", 1.5)
+        s.drag(300, 10, 250, 5)
+        check(where(fid) == (0, 0, MC, MR) and "maximized" not in flags(vm)[fid],
+              f"dragged left and up from 0,0: nowhere to go, but no longer maximized ({where(fid)})")
+        vm.send(f"window size {fid} 30 6", 1.5)
+        vm.send(f"window move {fid} {fx} {fy}", 1.5)
+        screen([con, back, front], fid, "back to 30x6 at its first place after the drag that went nowhere")
+
+        # dragged: not maximised any more, the size kept
+        vm.send(f"window maximize {fid}", 1.5)
+        s.drag(300, 10, 400, 60)
+        dx, dy = min(100, W - big().w), min(50, H - TASKBAR_H - big().h)
+        screen([con, back, big(dx, dy)], fid, f"dragged by its title bar: moved to {dx},{dy}, the size kept")
+        check(where(fid) == (dx, dy, MC, MR) and "maximized" not in flags(vm)[fid],
+              f"dragged: no longer maximized, still {MC}x{MR} at {dx},{dy} ({where(fid)})")
+        press(*max_box(big(dx, dy)))                        # maximise again from this place...
+        check(where(fid) == (0, 0, MC, MR) and "maximized" in flags(vm)[fid], "maximised again after the drag")
+        press(*max_box(big()))                              # ...and back to where the drag left it
+        screen([con, back, big(dx, dy)], fid, "restored to where the drag left it")
+        vm.send(f"window size {fid} 30 6", 1.5)
+        vm.send(f"window move {fid} {fx} {fy}", 1.5)
+        front.x, front.y = fx, fy
+        screen([con, back, front], fid, "back to 30x6 at its first place")
+
+        # `window move` and `window size` also end it
+        vm.send(f"window maximize {fid}", 1.5)
+        vm.send(f"window move {fid} 5 5", 1.5)
+        check(where(fid) == (5, 5, MC, MR) and "maximized" not in flags(vm)[fid], f"window move clears maximized, size kept ({where(fid)})")
+        vm.send(f"window maximize {fid}", 1.5)
+        vm.send(f"window size {fid} 30 6", 1.5)
+        check(where(fid) == (0, 0, 30, 6) and "maximized" not in flags(vm)[fid], f"window size clears maximized ({where(fid)})")
+        vm.send(f"window move {fid} {fx} {fy}", 1.5)
+        screen([con, back, front], fid, "back to 30x6 at its first place again")
+
+        # minimise and restore keep it; the next press restores the first place
+        vm.send(f"window maximize {fid}", 1.5)
+        vm.send(f"window min {fid}", 1.5)
+        mf = big()
+        mf.minimized = True
+        screen([con, back, mf], back.id, "maximised, then minimised: only the others show")
+        check("minimized" in flags(vm)[fid] and "maximized" in flags(vm)[fid], "minimised: still maximized")
+        vm.send(f"window restore {fid}", 1.5)
+        screen([con, back, big()], fid, "restored from minimised: maximised as it was")
+        check("maximized" in flags(vm)[fid] and where(fid) == (0, 0, MC, MR), "restored: maximized, 0,0")
+        press(*max_box(big()))
+        screen([con, back, front], fid, "pressed once more: the place and size from before")
+
+        # closing a maximised window puts every pixel back
+        tmp = opened(vm.send("window new 30 6 Temp", 1.5), "Temp", 30, 6)
+        vm.send(f"window maximize {tmp.id}", 1.5)
+        tm = Win(tmp.id, 0, 0, MC, MR, "Temp")
+        screen([con, back, front, tm], tmp.id, "a second window maximised over the others")
+        vm.send(f"window close {tmp.id}", 1.5)
+        screen([con, back, front], fid, "the maximised window closed: the others and the wallpaper exact")
+
         vm.send(f"window move {front.id} 700 300", 1.5)
         front.x, front.y = 700, 300
         screen([con, back, front], front.id, "the front window moved away: the back window's contents restored exactly")
@@ -586,7 +679,78 @@ def stage2(tmpdir):
         screen([con], 0, "all closed again: only the console")
         st = status(vm)
         check(st is not None, "desktop status after closing them")
+        # desktop off, then on: still maximised (a window, then the console). The console's text is not
+        # modelled across the change, so only the part the window alone covers is compared
+        lw = opened(vm.send("window new 30 6 Last", 1.5), "Last", 30, 6)
+        lx, ly = lw.x, lw.y
+        vm.send(f"window maximize {lw.id}", 1.5)
+        vm.send("desktop off", 1.5)
+        vm.send("desktop on", 2)
+        mf = Win(lw.id, 0, 0, MC, MR, "Last")
+        want = compose(W, H, [con, mf], lw.id, s.ptr)
+        got = vm.screendump(shot)
+        compare(got[B:mf.h - R, R:mf.w - R], want[B:mf.h - R, R:mf.w - R],
+                "desktop off then on: the maximised window as it was (compared where only it shows)")
+        check(where(lw.id) == (0, 0, MC, MR) and "maximized" in flags(vm)[lw.id], f"desktop off, on: still maximized ({where(lw.id)})")
+        press(*max_box(mf))
+        check(where(lw.id) == (lx, ly, 30, 6) and "maximized" not in flags(vm)[lw.id], f"and one press restores it ({where(lw.id)})")
+        vm.send(f"window close {lw.id}", 1)
+        vm.send("window maximize 0", 2)
+        check(where(0) == (0, 0, MC, MR) and "maximized" in flags(vm)[0], f"the console maximised ({where(0)})")
+        vm.send("desktop off", 1.5)
+        vm.send("desktop on", 2)
+        check(where(0) == (0, 0, MC, MR) and "maximized" in flags(vm)[0], f"desktop off, on: the console still maximised ({where(0)})")
+        vm.send("window maximize 0", 2)
+        check(where(0) == (CON_X, CON_Y, COLS, ROWS) and "maximized" not in flags(vm)[0],
+              f"the console restored to {CON_X},{CON_Y}, {COLS}x{ROWS} ({where(0)})")
         check("FATAL" not in vm.output() and "RISC-V EXCEPTION" not in vm.output(), "stage 2: no kernel faults")
+    finally:
+        vm.stop()
+
+
+def stage3(tmpdir):
+    """A failed allocation: a 4096x4096 mode (the display has a 128 MB memory for it) leaves the heap too
+    small for a maximised window's 66 MB contents. Maximise returns FALSE and leaves the window as it was."""
+    disk = os.path.join(tmpdir, "disk3.img")
+    qmp = os.path.join(tmpdir, "qmp3.sock")
+    shutil.copyfile(harness.SRC_DISK, disk)
+    vm = ti.InputYesOS(disk, 40000 + (os.getpid() + 13) % 20000, qmp, display="bochs-display,vgamem=128M")
+    try:
+        check(vm.wait_for("YesOS [", 90), "stage 3: third boot, a display with 128 MB of memory")
+        m = vm.send("display mode 4096 4096", 6)
+        check("[DISPLAY] mode 4096x4096" in vm.since(m), "stage 3: the 4096x4096 mode")
+        m = vm.send("window new 20 5 Small", 3)
+        r = re.search(r'\[WINDOW\] (\d+) "Small" at (\d+),(\d+)', vm.since(m))
+        check(r is not None, "stage 3: a small window")
+        if not r:
+            return
+        wid, wx, wy = int(r.group(1)), int(r.group(2)), int(r.group(3))
+        vm.send("window new 300 100 Pad", 4)
+        sm = Win(wid, wx, wy, 20, 5, "Small")
+
+        def state():
+            return [(e[2], e[3], e[6], e[7]) for e in listing(vm) if int(e[0]) == wid]
+
+        def unchanged(label):
+            check(state() == [(str(wx), str(wy), "20", "5")],
+                  f"{label}: still {wx},{wy}, 20x5 ({state()})")
+            check("maximized" not in flags(vm)[wid], f"{label}: not maximized")
+
+        m = vm.send(f"window maximize {wid}", 3)
+        check(f"window: no memory to resize window {wid}" in vm.since(m), "window maximize with no memory: refused, says so")
+        unchanged("after the command")
+        cx, cy = wx + sm.w - BTN_RIGHT - BTN_STEP, wy + BTN_CY                  # its maximise button
+        vm.pointer(to_abs(cx, 4096), to_abs(cy, 4096))
+        vm.button("left", True)
+        vm.button("left", False)
+        time.sleep(1)
+        unchanged("after the button")
+        vm.send(f"window close {wid + 1}", 2)               # the pad goes, the mode shrinks: now it fits
+        vm.send("display mode 1280 720", 3)
+        m = vm.send(f"window maximize {wid}", 2)
+        MC, MR = max_dims()
+        check(f"[WINDOW] {wid} maximized, {MC}x{MR} characters at 0,0" in vm.since(m), "with memory again the same command maximises")
+        check("FATAL" not in vm.output() and "RISC-V EXCEPTION" not in vm.output(), "stage 3: no kernel faults")
     finally:
         vm.stop()
 
@@ -727,6 +891,7 @@ def main():
     finally:
         vm.stop()
     stage2(tmpdir)
+    stage3(tmpdir)
     shutil.rmtree(tmpdir, ignore_errors=True)
 
     print()

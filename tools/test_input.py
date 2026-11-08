@@ -44,9 +44,9 @@ def check(cond, label):
 
 
 class InputYesOS(harness.YesOS):
-    def __init__(self, disk, host_port, qmp_path):
+    def __init__(self, disk, host_port, qmp_path, display="bochs-display"):
         orig = harness.subprocess.Popen
-        extra = ["-device", "bochs-display", "-device", "virtio-keyboard-pci", "-device", "virtio-tablet-pci",
+        extra = ["-device", display, "-device", "virtio-keyboard-pci", "-device", "virtio-tablet-pci",
                  "-qmp", f"unix:{qmp_path},server=on,wait=off"]
 
         def popen(cmd, *a, **kw):

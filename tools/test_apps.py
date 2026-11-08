@@ -151,6 +151,27 @@ def main():
             diff = int(np.count_nonzero(np.any(got != paint_canvas(), axis=2) & opaque))
             check(diff == 0, f"its window shows the last frame pixel for pixel, but for the rounded corners ({diff} pixel(s) differ)")
             check(windows(vm).get(wid, ("",))[0] == "PAINT.HQ (finished)", "the title says \"PAINT.HQ (finished)\"")
+            # Task 6: a cell's canvas cannot resize, so its title bar has no maximise button and the slot stays empty
+            cw = (CW // 8)
+            app = tw.Win(wid, wx, wy, cw, CH // 16, "PAINT.HQ (finished)", resizable=False)
+            surf = tw.pack(tw.wallpaper(tw.W, tw.H))
+            tw.draw_window(surf, app, wid)
+            want = tw.unpack(surf)
+            strip = (slice(wy + tw.B, wy + tw.B + tw.T), slice(wx + tw.R, wx + app.w - tw.R))
+            diff = int(np.count_nonzero(np.any(vm.screendump(shot)[strip] != want[strip], axis=2)))
+            check(diff == 0 and [k for k, _ in tw.buttons(app)] == ["min", "close"],
+                  f"its title bar has the minimise and close buttons only, the maximise slot empty ({diff} pixel(s) differ)")
+            slot = tw.max_box(tw.Win(wid, wx, wy, cw, CH // 16, "x"))             # where a resizable window's button would be
+            s.point(*slot)
+            vm.button("left", True)
+            vm.button("left", False)
+            time.sleep(0.4)
+            s.point(1000, 710)
+            lw = [e for e in tw.listing(vm) if int(e[0]) == wid]
+            check(lw and (int(lw[0][2]), int(lw[0][3]), int(lw[0][6]), int(lw[0][7])) == (wx, wy, cw, CH // 16),
+                  f"a press on the empty slot does nothing ({lw})")
+            m = vm.send(f"window maximize {wid}", 1.5)
+            check(f"window: window {wid} cannot be resized" in vm.since(m), "window maximize on an app's window: cannot be resized")
             vm.send(f"window close {wid}", 1)
 
         # --- LOOP: hart 0 stays free, closing stops the app ------------------------

@@ -79,8 +79,19 @@ static U0 set_size(Window* w, U32 cols, U32 rows) {
     w->h = 2 * WIN_BORDER + WIN_TITLE_H + rows * FONT_HEIGHT;
 }
 
-// The title bar's buttons, left to right: minimise, maximise (drawn; it does nothing yet) and close if the
-// window has one. Their centres are WIN_BTN_STEP apart, the last WIN_BTN_RIGHT from the right edge, on the
+// The largest text area a maximised window can have: the frame (border and title bar) fills the width
+// and the screen above the task bar, in whole characters.
+static U0 max_size(U32* cols, U32* rows) {
+    DisplayState* d = display_state();
+    U32 c = d->width > 2 * WIN_BORDER ? (d->width - 2 * WIN_BORDER) / FONT_WIDTH : 1;
+    U32 uh = (U32)usable_h();
+    U32 r = uh > 2 * WIN_BORDER + WIN_TITLE_H ? (uh - 2 * WIN_BORDER - WIN_TITLE_H) / FONT_HEIGHT : 1;
+    *cols = c < WIN_MIN_COLS ? WIN_MIN_COLS : c;
+    *rows = r < WIN_MIN_ROWS ? WIN_MIN_ROWS : r;
+}
+
+// The title bar's buttons, left to right: minimise, maximise (only if the window can be resized; else its
+// slot stays empty) and close if the window has one. Their centres are WIN_BTN_STEP apart, the last WIN_BTN_RIGHT from the right edge, on the
 // title bar's middle line; a button that would reach the left corner is left out. Returns how many, with
 // their kinds and centres (from the window's left).
 enum { BTN_MIN, BTN_MAX, BTN_CLOSE };
@@ -88,6 +99,7 @@ enum { BTN_MIN, BTN_MAX, BTN_CLOSE };
 static U32 title_buttons(const Window* w, U32* kind, I32* cx) {
     U32 all = w->closable ? 3 : 2, n = 0;
     for (U32 k = 0; k < all; k++) {
+        if (k == BTN_MAX && !w->resizable) continue;
         I32 c = (I32)w->w - WIN_BTN_RIGHT - WIN_BTN_STEP * (I32)(all - 1 - k);
         if (c - WIN_BTN_R < FRAME_RADIUS) continue;
         kind[n] = k;
@@ -295,6 +307,52 @@ static Bool alloc_content(Window* w) {
 
 // ---- windows ---------------------------------------------------------------------
 
+// Give w cols x rows characters (no limits applied here) and, if place, the position (px, py); the program
+// redraws through on_resize. FALSE, nothing changed, if the new contents cannot be allocated.
+static Bool apply_size(Window* w, U32 cols, U32 rows, Bool place, I32 px, I32 py) {
+    I32 ox = w->x, oy = w->y, ow = (I32)w->w, oh = (I32)w->h;
+    if (cols != w->cols || rows != w->rows) {
+        U32 nw = cols * FONT_WIDTH, nh = rows * FONT_HEIGHT;
+        U32* px_ = (U32*)Malloc((size_t)nw * nh * 4);
+        if (!px_) return FALSE;
+        ym_fill32(px_, w->paper, (U64)nw * nh);
+        Surface old = w->content;
+        w->content.px = px_;
+        w->content.w = (I32)nw;
+        w->content.h = (I32)nh;
+        w->content.pitch = nw;
+        set_size(w, cols, rows);
+        SurfaceDamageFn dmg = w->content.damage;    // the program redraws; composed once below
+        w->content.damage = NULL;
+        if (place) { w->x = px; w->y = py; }
+        clamp(w, &w->x, &w->y);
+        if (w->on_resize) {
+            w->on_resize(w, &old);
+        } else {                                    // keep the old pixels, top-left
+            U32 kw = (U32)old.w < nw ? (U32)old.w : nw, kh = (U32)old.h < nh ? (U32)old.h : nh;
+            for (U32 y = 0; y < kh; y++) ym_memcpy(px_ + (U64)y * nw, old.px + (U64)y * old.pitch, (U64)kw * 4);
+        }
+        w->content.damage = dmg;
+        Free(old.px);
+        if (w->id == 0) {
+            g.con_cols = cols;
+            g.con_rows = rows;
+        }
+        g.resizes++;
+    } else if (place) {
+        w->x = px;
+        w->y = py;
+        clamp(w, &w->x, &w->y);
+    }
+    display_begin();
+    I32 x0 = ox < w->x ? ox : w->x, y0 = oy < w->y ? oy : w->y;
+    I32 x1 = ox + ow > w->x + (I32)w->w ? ox + ow : w->x + (I32)w->w;
+    I32 y1 = oy + oh > w->y + (I32)w->h ? oy + oh : w->y + (I32)w->h;
+    compose_frame(x0, y0, x1 - x0, y1 - y0);
+    display_end();
+    return TRUE;
+}
+
 Bool desktop_resize(U32 id, U32 cols, U32 rows) {
     Window* w = desktop_window(id);
     if (!w || !w->resizable || !g.on) return FALSE;
@@ -302,39 +360,38 @@ Bool desktop_resize(U32 id, U32 cols, U32 rows) {
     if (rows < WIN_MIN_ROWS) rows = WIN_MIN_ROWS;
     fit(&cols, &rows);
     if (cols == w->cols && rows == w->rows) return TRUE;
-    U32 nw = cols * FONT_WIDTH, nh = rows * FONT_HEIGHT;
-    U32* px = (U32*)Malloc((size_t)nw * nh * 4);
-    if (!px) return FALSE;
-    ym_fill32(px, w->paper, (U64)nw * nh);
-    Surface old = w->content;
-    I32 ox = w->x, oy = w->y, ow = (I32)w->w, oh = (I32)w->h;
-    w->content.px = px;
-    w->content.w = (I32)nw;
-    w->content.h = (I32)nh;
-    w->content.pitch = nw;
-    set_size(w, cols, rows);
-    clamp(w, &w->x, &w->y);
-    SurfaceDamageFn dmg = w->content.damage;        // the program redraws; composed once below
-    w->content.damage = NULL;
-    if (w->on_resize) {
-        w->on_resize(w, &old);
-    } else {                                        // keep the old pixels, top-left
-        U32 kw = (U32)old.w < nw ? (U32)old.w : nw, kh = (U32)old.h < nh ? (U32)old.h : nh;
-        for (U32 y = 0; y < kh; y++) ym_memcpy(px + (U64)y * nw, old.px + (U64)y * old.pitch, (U64)kw * 4);
+    if (!apply_size(w, cols, rows, FALSE, 0, 0)) return FALSE;
+    w->maximized = FALSE;                           // no longer the size it was maximised to
+    return TRUE;
+}
+
+// Toggle: fill the screen above the task bar from (0, 0), remembering where the window was; again, back
+// to that place and size. FALSE if it cannot resize or the memory is not there: nothing changes then.
+Bool desktop_maximize(U32 id) {
+    Window* w = desktop_window(id);
+    if (!w || !w->resizable || !g.on) return FALSE;
+    if (w->maximized) {
+        U32 cols = w->rcols, rows = w->rrows;
+        U32 mc, mr;                                 // as it was, but no larger than the screen now allows
+        max_size(&mc, &mr);
+        if (cols > mc) cols = mc;
+        if (rows > mr) rows = mr;
+        if (cols < WIN_MIN_COLS) cols = WIN_MIN_COLS;
+        if (rows < WIN_MIN_ROWS) rows = WIN_MIN_ROWS;
+        if (!apply_size(w, cols, rows, TRUE, w->rx, w->ry)) return FALSE;
+        w->maximized = FALSE;
+        return TRUE;
     }
-    w->content.damage = dmg;
-    Free(old.px);
-    if (w->id == 0) {
-        g.con_cols = cols;
-        g.con_rows = rows;
-    }
-    g.resizes++;
-    display_begin();
-    I32 x0 = ox < w->x ? ox : w->x, y0 = oy < w->y ? oy : w->y;
-    I32 x1 = ox + ow > w->x + (I32)w->w ? ox + ow : w->x + (I32)w->w;
-    I32 y1 = oy + oh > w->y + (I32)w->h ? oy + oh : w->y + (I32)w->h;
-    compose_frame(x0, y0, x1 - x0, y1 - y0);
-    display_end();
+    U32 cols, rows;
+    max_size(&cols, &rows);
+    I32 sx = w->x, sy = w->y;
+    U32 sc = w->cols, sr = w->rows;
+    if (!apply_size(w, cols, rows, TRUE, 0, 0)) return FALSE;
+    w->rx = sx;
+    w->ry = sy;
+    w->rcols = sc;
+    w->rrows = sr;
+    w->maximized = TRUE;
     return TRUE;
 }
 
@@ -422,6 +479,7 @@ U0 desktop_move(U32 id, I32 x, I32 y) {
     I32 ox = w->x, oy = w->y;
     w->x = x;
     w->y = y;
+    w->maximized = FALSE;                           // moved off where it filled the screen
     g.moves++;
     display_begin();                                // one pointer lift for both parts
     compose_frame(ox, oy, (I32)w->w, (I32)w->h);
@@ -491,12 +549,19 @@ static U0 layout(U0) {
     Window* con = desktop_window(0);
     if (!d->ready || !con) return;
     U32 cols = g.con_cols, rows = g.con_rows;
-    fit(&cols, &rows);
+    if (con->maximized) { max_size(&cols, &rows); con->x = con->y = 0; }   // still maximised, for this mode
+    else fit(&cols, &rows);
     if (cols != con->cols || rows != con->rows || !con->content.px) {
         set_size(con, cols, rows);
         alloc_content(con);
     }
-    for (U32 i = 0; i < WIN_MAX; i++) if (s_win[i].used) clamp(&s_win[i], &s_win[i].x, &s_win[i].y);
+    for (U32 i = 0; i < WIN_MAX; i++) if (s_win[i].used) {
+        Window* w = &s_win[i];
+        U32 mc, mr;
+        max_size(&mc, &mr);
+        if (w->maximized && (w->cols != mc || w->rows != mr)) w->maximized = FALSE;   // another mode: no longer the screen's size
+        clamp(w, &w->x, &w->y);
+    }
     g.dragging = g.resizing = FALSE;
     build_wallpaper();
     display_begin();
@@ -572,7 +637,7 @@ U0 desktop_pointer(I32 x, I32 y, U32 buttons) {
         } else if (b == BTN_MIN) {
             desktop_minimize(w->id);
         } else if (b == BTN_MAX) {
-            // drawn; maximising comes later
+            desktop_maximize(w->id);
         } else if (w->resizable && rx >= (I32)w->w - WIN_BORDER - WIN_GRIP && rx < (I32)w->w - WIN_BORDER &&
                    ry >= (I32)w->h - WIN_BORDER - WIN_GRIP && ry < (I32)w->h - WIN_BORDER) {
             // The grip: the pointer's offset from the bottom-right corner is kept.
@@ -612,6 +677,8 @@ U0 desktop_pointer(I32 x, I32 y, U32 buttons) {
             desktop_resize(w->id, c > 0 ? (U32)c : 1, r > 0 ? (U32)r : 1);
         }
     } else if (g.dragging) {
+        Window* w = desktop_window(g.drag_id);
+        if (w) w->maximized = FALSE;                // dragged: no longer maximised, whatever the clamp leaves
         desktop_move(g.drag_id, x - g.grab_dx, y - g.grab_dy);
     }
 }
@@ -647,9 +714,11 @@ static U32 parse_hex(const char* p) {
 static U0 list_windows(U0) {
     for (U32 i = s_nz; i-- > 0;) {
         const Window* w = &s_win[s_z[i]];
-        kprintf("  %u: \"%s\" at %d,%d, %ux%u pixels, %ux%u characters%s%s%s\n", (U64)w->id, w->title,
+        kprintf("  %u: \"%s\" at %d,%d, %ux%u pixels, %ux%u characters%s%s%s", (U64)w->id, w->title,
                 (I64)w->x, (I64)w->y, (U64)w->w, (U64)w->h, (U64)w->cols, (U64)w->rows,
                 w->id == g.focus ? ", focused" : "", i == s_nz - 1 ? ", top" : "", w->minimized ? ", minimized" : "");
+        if (w->maximized) kprintf(", maximized");
+        kprintf("\n");
     }
 }
 
@@ -706,6 +775,13 @@ static Bool window_run(const char* cmd) {
     } else if (shell_is_prefix("window min ", cmd)) {
         Window* w = window_arg(cmd + 11);
         if (w && desktop_minimize(w->id)) kprintf("[WINDOW] %u minimized\n", (U64)w->id);
+    } else if (shell_is_prefix("window maximize ", cmd)) {
+        Window* w = window_arg(cmd + 16);
+        if (!w) return TRUE;
+        if (!w->resizable) kprintf("window: window %u cannot be resized\n", (U64)w->id);
+        else if (!desktop_maximize(w->id)) kprintf("window: no memory to resize window %u\n", (U64)w->id);
+        else if (w->maximized) kprintf("[WINDOW] %u maximized, %ux%u characters at %d,%d\n", (U64)w->id, (U64)w->cols, (U64)w->rows, (I64)w->x, (I64)w->y);
+        else kprintf("[WINDOW] %u restored to %ux%u characters at %d,%d\n", (U64)w->id, (U64)w->cols, (U64)w->rows, (I64)w->x, (I64)w->y);
     } else if (shell_is_prefix("window restore ", cmd)) {
         Window* w = window_arg(cmd + 15);
         if (w && desktop_restore(w->id)) kprintf("[WINDOW] %u restored\n", (U64)w->id);
@@ -726,7 +802,7 @@ static Bool window_run(const char* cmd) {
     } else {
         kprintf("usage: window [list] | window new <cols> <rows> <title> | window text <id> <col> <row> <rrggbb> <text>\n"
                 "       window front <id> | window move <id> <x> <y> | window size <id> <cols> <rows> | window close <id>\n"
-                "       window min <id> | window restore <id>\n");
+                "       window min <id> | window restore <id> | window maximize <id>\n");
     }
     return TRUE;
 }
