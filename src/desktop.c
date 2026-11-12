@@ -836,6 +836,20 @@ static U0 desktop_bench(U0) {
     for (U32 i = 0; i < 16; i++) dd_poll_now();
     U64 ti = (instret() - t0) / 16;
     U64 rep = dd_repaints - r0, pxc = g.composed_px - p0;
+    // One drag step: the console window moved 16 pixels (right, or left when that would leave the screen)
+    // and put back, as a drag does it: desktop_move composes the old and the new rectangle (and their
+    // shadows). Only the move is counted; the way back is not.
+    I32 ox = con->x, oy = con->y;
+    I32 stp = ox + 16 + (I32)con->w <= (I32)d->width ? 16 : -16;
+    Bool wasmax = con->maximized;
+    U64 mv0 = g.moves;
+    U64 dpx0 = g.composed_px, dt0 = instret();
+    desktop_move(0, ox + stp, oy);
+    U64 dti = instret() - dt0, dpx = g.composed_px - dpx0;
+    Bool moved = con->x != ox;
+    desktop_move(0, ox, oy);
+    con->maximized = wasmax;
+    g.moves = mv0;                                  // the bench is not a user's move
     U64 px = (U64)d->width * d->height, cpx = (U64)con->content.w * con->content.h;
     kprintf("desktop bench: compose %ux%u: %u instructions (%u.%02u per pixel)\n", (U64)d->width, (U64)d->height,
             tc, tc / px, tc * 100 / px % 100);
@@ -843,6 +857,8 @@ static U0 desktop_bench(U0) {
             (U64)con->content.w, (U64)con->content.h, ts, ts / cpx, ts * 100 / cpx % 100);
     kprintf("desktop bench: idle poll of the open documents: %u instructions per pass (%u per second at 10 passes per second), "
             "%u element repaints and %u pixels composed in 16 passes\n", ti, ti * 10, rep, pxc);
+    if (moved) kprintf("desktop bench: one drag step: %u instructions, %u pixels\n", dti, dpx);
+    else kprintf("desktop bench: one drag step: not measured (the console window cannot move)\n");
     kprintf("desktop bench: retired instructions (minstret): meaningful only under QEMU -icount -smp 1, or on a board\n");
 }
 
@@ -869,10 +885,13 @@ static Bool desktop_run(const char* cmd) {
             desktop_move(0, x, y);
             kprintf("[DESKTOP] window at %d,%d\n", (I64)desktop_window(0)->x, (I64)desktop_window(0)->y);
         }
+    } else if (StrCmp(cmd, "desktop heap") == 0) {
+        MemStats ms = mem_get_stats();
+        kprintf("desktop heap: %u bytes used, %u allocations, %u windows\n", ms.heap_used, ms.num_allocations, (U64)g.count);
     } else if (StrCmp(cmd, "desktop bench") == 0) {
         desktop_bench();
     } else if (shell_is_prefix("desktop", cmd) && (cmd[7] == ' ' || cmd[7] == '\0')) {
-        kprintf("usage: desktop [status] | desktop on | desktop off | desktop move <x> <y> | desktop bench\n");
+        kprintf("usage: desktop [status] | desktop on | desktop off | desktop move <x> <y> | desktop bench | desktop heap\n");
     } else {
         return FALSE;
     }

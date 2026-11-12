@@ -15,7 +15,7 @@ on a kernel whose memory protection is proven at every build.**
 
 <br>
 
-<img src="docs/screenshot.png" width="820" alt="YesOS Desktop: the console window with a PCI listing and fsck, a file browser, and a text viewer showing WELCOME.TXT">
+<img src="docs/screenshot.png" width="820" alt="YesOS Desktop in the Obsidian look at 1280x720: the console window with a PCI listing and fsck, a file browser, and a text viewer showing WELCOME.TXT, on a dark wallpaper with rounded, shadowed windows">
 
 <sub>The real screen: QEMU's <code>screendump</code> of YesOS Desktop, made by <code>tools/screenshot.py</code>. Nothing is drawn on top.</sub>
 
@@ -93,7 +93,16 @@ is measured today: see the
 
 ## Desktop and windows
 
-- A plain background and **overlapping windows**, up to 8. Window 0 holds
+- **The Obsidian look**: a dark palette (`include/theme.h`), a pre-built
+  wallpaper (a vertical gradient, three faint rings and the words `YesOS
+  Desktop` in the corner), windows with rounded corners (radius 8), a soft
+  shadow 12 pixels wide, a gradient title bar and three round buttons
+  (minimise, maximise, close), and a restyled task bar. The default screen is
+  1280x720. The **maximise** button (or `window maximize <id>`) fills the screen
+  above the task bar, 159x41 characters at 0,0; a second press puts the window
+  back where it was. Everything is drawn by integer code in `src/surface.c`
+  and `src/frame.c`, and every pixel is checked against a model in the tests.
+- **Overlapping windows**, up to 8. Window 0 holds
   the console and cannot be closed; the file browser and the viewer open
   their own; `window new` and `window text` make plain ones.
 - Each window keeps its **contents in its own buffer** off the screen
@@ -102,8 +111,8 @@ is measured today: see the
   written into a covered window shows only where it is visible, and what a
   moved or closed window covered comes back.
 - A **press** on a window brings it to the front and gives it the focus
-  (blue title bar; the others are grey). The **title bar drags** it; the
-  **box** at its right closes it. Windows always stay whole on the screen.
+  (a lit title bar; the others are dim). The **title bar drags** it; the
+  **red button** at its right closes it. Windows always stay whole on the screen.
   **Keys go to the focused window** if its program takes them, else to the
   console.
 - **Resizing**: a window's grip, three diagonals in the bottom-right corner
@@ -133,8 +142,11 @@ is measured today: see the
 
   | | Before (C loops) | yesmath scalar | yesmath RVV |
   |---|---:|---:|---:|
-  | Compose the whole screen, 1024x768 | 6.39 | 4.13 | 0.43 |
+  | Compose the whole screen, 1024x768 (plain background) | 6.39 | 4.13 | 0.43 |
   | Scroll the console's contents, 800x640 | 5.01 | 3.03 | 0.24 |
+
+  Measured on the old plain look at 1024x768. The figures for the current look,
+  at 1280x720, are in the table below.
 
   The audio ring is filled the same way (`ym_memcpy`).
 
@@ -152,9 +164,38 @@ is measured today: see the
 
   | | Instructions | Screen, windows |
   |---|---:|---|
-  | YesOS Desktop, one idle poll (a pass every 100 ms, so 26 240 a second) | 2 624 | 1024x768, 2 (console and the player, stopped, 8 tracks listed); 0 repaints, 0 pixels composed |
-  | YesOS Desktop, composing the whole screen once, for comparison | 476 339 | the same |
+  | YesOS Desktop, one idle poll (a pass every 100 ms, so 26 240 a second) | 2 624 | 1280x720 now (1024x768 when first measured), 2 (console and the player, stopped, 8 tracks listed); 0 repaints, 0 pixels composed |
+  | YesOS Desktop, composing the whole screen once, for comparison | 476 339 | the same (plain look; the current look is in the table below) |
   | `yesos-lab` `wm_render`, one call | 9 911 847 to 9 912 678 (7 samples) | 1280x720, 0 windows (its default desktop: gradient, grid, icons, two HUD widgets, top bar) |
+
+  **Cost of the Obsidian look** (all figures from QEMU `-icount shift=0 -smp 1`
+  with `tools/bench_idle.py`: instructions, not cycles; the same setup before and
+  after: 2 windows, the console and the player, stopped, 8 tracks listed). Only
+  rows with the same screen size are compared.
+
+  | At 1280x720, 2 windows | Before (commit `f4ffe93`: plain background, flat windows) | After (this look) |
+  |---|---:|---:|
+  | Compose the whole screen | 502 007 (0.54 per pixel) | 2 624 934 (2.84 per pixel) |
+  | Scroll the console's contents | 122 979 (800x640) | 119 907 (800x624) |
+  | One idle poll | 2 624, 0 repaints, 0 pixels | 2 624, 0 repaints, 0 pixels |
+  | One drag step (the console moved 16 pixels) | 757 935 instructions, 1 067 712 pixels composed | 4 672 811 instructions, 1 116 752 pixels composed |
+
+  So composing the whole screen takes about 5.2 times the instructions and a
+  drag step about 6.2 times; the drag step is the one that follows the pointer.
+  Idle is unchanged: nothing is repainted. A drag step composes the window's old
+  and new rectangles, each grown by the 12 pixel shadow, so it composes a little
+  more than a screen's worth (921 600 pixels) of overlapping area; the test
+  checks it never composes more than that. The console is now 100x39 characters
+  (it did not fit above the task bar with 40 rows plus its shadow margin at
+  720 lines). At 1024x768 before any look change the whole-screen compose was
+  476 279 (0.60 per pixel) and the idle poll 2 624; that is a different screen
+  size and is not used for a ratio.
+
+  **Memory**: with the usual 512 MiB, eight windows all maximised hold
+  30 509 952 bytes of heap (5 804 368 with the console alone, 5 912 448 with eight
+  small windows); each maximised window's contents are 159x41 characters, 4
+  bytes a pixel. A ninth window is refused. Playing a track while dragging a
+  window keeps the audio `underruns` at 0 under QEMU's HD Audio model.
 
   The 2 624 grows with the rows in the list. It is
   the `dd_poll_now` pass only: it does not include the per-loop input and timer
@@ -176,10 +217,10 @@ is measured today: see the
   lab's repository was not modified.
 
 ```text
-Desktop     desktop [status]   desktop on   desktop off   desktop move <x> <y>   desktop bench
+Desktop     desktop [status]   desktop on   desktop off   desktop move <x> <y>   desktop bench   desktop heap
             window [list]   window new <cols> <rows> <title>   window text <id> <col> <row> <rrggbb> <text>
             window front <id>   window move <id> <x> <y>   window size <id> <cols> <rows>   window close <id>
-            window min <id>   window restore <id>
+            window min <id>   window restore <id>   window maximize <id>
 Apps        apps   apps run <name>   apps menu
 ```
 
@@ -350,8 +391,8 @@ Input       input [status]   input layout us|es
 Everything the console writes is also drawn on the display, in the
 console's window or, with `desktop off`, on the whole screen: the core's
 kprintf hook sees it, and the shell's echo of typed characters goes through
-it too. 100x40 characters in the window (128x48 on the whole screen at
-1024x768), with UTF-8, a cursor, scrolling, line wrap (backspace goes back
+it too. 100x39 characters in the window (160x45 on the whole screen at
+1280x720), with UTF-8, a cursor, scrolling, line wrap (backspace goes back
 over it), tabs and the ANSI sequences the core prints (colours 30–37, clear
 screen). `term off` leaves the screen to the `display` commands.
 
@@ -364,9 +405,9 @@ Terminal    term [status]   term on   term off   term clear
 - QEMU's **bochs-display** (PCI 1234:1111), found through the core's PCI
   enumerator, which assigns its BARs: the framebuffer (BAR0, 16 MiB) and the
   Bochs VBE "DISPI" registers (BAR2 + 0x500).
-- 32 bits per pixel, 1024x768 at boot; `display mode` sets any mode the
+- 32 bits per pixel, 1280x720 at boot; `display mode` sets any mode the
   device accepts, read back from the registers (up to 4096x4096 and the size
-  of video memory); a refused mode falls back to 1024x768.
+  of video memory); a refused mode falls back to 1280x720.
 - **Text** in the core's 8x16 font (`fonts/yesos-8x16.txt` in the core):
   ASCII, the Latin-1 letters of Spanish and the Western languages' accented
   vowels, and €; anything else is drawn as `?`. The font comes from the
@@ -451,7 +492,7 @@ the newer suites, faults were put in on purpose to see them caught (below).
 | `test_audio.py` | 48 | tones (duration, frequency, level, SINAD), WAV files bit for bit, other rates resampled (bit for bit against the host, SINAD), bad files refused |
 | `test_display.py` | 23 | modes, test pattern, text in four colours, clipping, no display |
 | `test_input.py` | 35 | both layouts exactly, editing keys, the layout across a reboot, pointer, clicks, wheel, the console on the screen |
-| `test_window.py` | 38 | one and several windows: drags, raise, focus, close, a covered console, at most 8; the screen after `desktop bench`, and its idle-poll line |
+| `test_window.py` | 139 | one and several windows: drags, raise, focus, close, a covered console, at most 8; rounded frames, shadows and round buttons pixel for pixel; maximise by button and by command; the screen after `desktop bench`, its idle-poll line, and its drag-step line (the pixels composed stay within the two window rectangles grown by the shadow); eight windows all maximised under 512 MiB with `heap_used` reported, every window still drawn and a ninth refused |
 | `test_files.py` | 30 | browser and viewer, keys to the focused window, WAV files in the background |
 | `test_fileops.py` | 24 | copy, rename, delete, new folder, every refusal, fsck, the disk after a reboot |
 | `test_resize.py` | 13 | the console shrunk and grown (by its grip) with its text kept, a plain window grown and clamped, the browser re-laid out, an app's window fixed; pixel for pixel |
@@ -533,7 +574,7 @@ commands refuse cleanly.
 | 1 | the console's window at boot, dragged, moved from the console with text typed at the new place, small overlapping moves; presses outside the title bar move nothing; a drag past the edge stops with the window whole; `desktop off`/`on`; 800x600 |
 | 2 | three windows, the newest on top and focused; a press on the console brings it over the others; `window front`; a window dragged over the console; text typed into the console under another window; the close box; the console's window cannot be closed; at most 8 windows; all closed again |
 
-Faults put in on purpose: a background band left unpainted after a move
+Faults put in on purpose (the newest: a drag step that composes the whole screen, a maximised window not drawn, a window surface twice the size: each fails its check): a background band left unpainted after a move
 (3 comparisons fail, 98 350 pixels); window contents drawn straight onto
 the screen instead of composed (4 064 pixels); the grey of a title bar one
 step off (5 comparisons fail).
@@ -571,8 +612,8 @@ name makes 5 checks fail.
 - **Tested with QEMU's devices only**; a real board would need its own
   display, input and audio drivers.
 - The console is the only window that takes text input as a command line;
-  task bar buttons get narrower as windows open (8 windows at 1024x768:
-  123 pixels, 14 characters of title each).
+  task bar buttons get narrower as windows open (8 windows at 1280x720:
+  147 pixels each).
 - The browser lists at most 64 entries per directory, and does not copy or
   rename folders; the viewer does not wrap lines.
 - Timings in the tests include the console harness, which types 0.1 s per

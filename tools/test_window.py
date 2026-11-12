@@ -320,8 +320,13 @@ def compare(got, want, label):
     if got.shape != want.shape:
         check(False, f"{label}: screenshot {got.shape[1]}x{got.shape[0]}, expected {want.shape[1]}x{want.shape[0]}")
         return
-    bad = int(np.any(got != want, axis=2).sum())
-    check(bad == 0, f"{label}: {bad} pixel(s) differ")
+    diff = np.any(got != want, axis=2)
+    bad = int(diff.sum())
+    where_ = ""
+    if bad:
+        ys, xs = np.nonzero(diff)
+        where_ = f" (x {xs.min()}..{xs.max()}, y {ys.min()}..{ys.max()})"
+    check(bad == 0, f"{label}: {bad} pixel(s) differ{where_}")
 
 
 def to_abs(p, size):
@@ -666,12 +671,55 @@ def stage2(tmpdir):
         vm.send(f"window close {back.id}", 1)
         screen([con], 0, "both closed: only the console")
 
+        def heap():
+            r = re.search(r"desktop heap: (\d+) bytes used, (\d+) allocations, (\d+) windows", vm.since(vm.send("desktop heap", 1.5)))
+            return tuple(int(v) for v in r.groups()) if r else None
+
+        h_one = heap()
         for i in range(7):
             vm.send(f"window new 10 3 w{i}", 1)
         m = vm.send("window new 10 3 one too many", 1.5)
         check("cannot open another window (at most 8" in vm.since(m), "at most 8 windows")
         lst = listing(vm)
         check(len(lst) == 8, f"8 windows listed ({len(lst)})")
+        # Task 7: memory. All 8 windows maximised in turn (the console last), under the usual 512 MiB: the heap
+        # holds them (each contents surface is 159x41 characters, 4 bytes a pixel), every one is still there and
+        # drawn, and a ninth is refused as before
+        h_small = heap()
+        wins8 = [Win(int(e[0]), int(e[2]), int(e[3]), int(e[6]), int(e[7]), e[1]) for e in lst if e[0] != "0"]
+        wins8.sort(key=lambda wn: wn.id)                    # the listing is top first; the model wants bottom to top
+        for wn in wins8:
+            vm.send(f"window maximize {wn.id}", 1)
+        vm.send("window maximize 0", 1.5)
+        h_big = heap()
+        flg = flags(vm)
+        check(all("maximized" in flg[wn.id] for wn in wins8) and "maximized" in flg[0],
+              f"all 8 windows maximised ({sorted(flg)})")
+        got8 = {int(e[0]): (int(e[2]), int(e[3]), int(e[6]), int(e[7])) for e in listing(vm)}
+        check(len(got8) == 8 and all(v == (0, 0, MC, MR) for v in got8.values()), f"all 8 are {MC}x{MR} characters at 0,0 ({got8})")
+        mx_ = [Win(wn.id, 0, 0, MC, MR, wn.title) for wn in wins8]
+        foc = lambda: next(int(e[0]) for e in listing(vm) if e[8])
+        cm = Win(0, 0, 0, MC, MR, TITLE, closable=False)    # the console maximised too (covered, so its text does not show)
+        compare(vm.screendump(shot), compose(W, H, [cm] + mx_, foc(), s.ptr),
+                "8 windows maximised: the top one fills the screen above the task bar")
+        m = vm.send("window new 10 3 one too many", 1.5)
+        check("cannot open another window (at most 8" in vm.since(m), "a ninth is refused with 8 maximised")
+        need = 8 * (MC * 8) * (MR * 16) * 4                 # the 8 contents surfaces
+        check(h_one is not None and h_small is not None and h_big is not None and h_big[2] == 8, "desktop heap reports 8 windows")
+        print(f"MEMORY: heap_used {h_one[0]} B with the console alone, {h_small[0]} B with 8 small windows, "
+              f"{h_big[0]} B with 8 maximised ({h_big[1]} allocations); 8 contents surfaces alone are {need} B")
+
+        check(h_big[0] - h_small[0] <= need, "the 8 maximised windows cost no more heap than their surfaces")
+        # restoring them one by one: each is still drawn where it was
+        vm.send("window maximize 0", 1.5)
+        for k in range(len(wins8) - 1, 0, -1):
+            vm.send(f"window maximize {wins8[k].id}", 1)
+            # restored: its place from before, but never smaller than the minimum, 16x3 (desktop_maximize)
+            mx_[k] = Win(wins8[k].id, wins8[k].x, wins8[k].y, max(wins8[k].cols, 16), max(wins8[k].rows, 3), wins8[k].title)
+            screen([con] + mx_, foc(), f"restored {wins8[k].title}: every window drawn")
+        vm.send(f"window maximize {wins8[0].id}", 1)
+        got8 = {int(e[0]): (int(e[2]), int(e[3]), int(e[6]), int(e[7])) for e in listing(vm)}
+        check(all(got8[wn.id] == (wn.x, wn.y, max(wn.cols, 16), max(wn.rows, 3)) for wn in wins8), f"the 7 windows back at their places ({got8})")
         for e in lst:
             if e[0] != "0":
                 vm.send(f"window close {e[0]}", 0.5)
@@ -826,6 +874,7 @@ def main():
 
         # desktop bench: 16 compositions and 16 scrolls by 0 lines leave the
         # screen as it was, plus the lines the command printed
+        moves0 = status(vm)[6]
         m = vm.send("desktop bench", 4)
         out = vm.since(m)
         check("desktop bench: compose" in out and "desktop bench: scroll" in out, "desktop bench reports both measures")
@@ -833,6 +882,20 @@ def main():
         check(idle is not None, "desktop bench reports an idle poll: nothing repainted or composed in 16 passes")
         compare(vm.screendump(shot), desktop(W, H, 3, 3, COLS, ROWS, s.client(), s.ptr),
                 "after desktop bench: the same screen plus its output")
+        # Task 7: the drag step line. The console at 3,3 moves 16 pixels right: the pixels composed are the old
+        # and the new rectangle, each grown by the shadow and cut to the screen, and no more
+        drag = re.search(r"desktop bench: one drag step: (\d+) instructions, (\d+) pixels", out)
+        check(drag is not None and int(drag.group(1)) > 0, f"desktop bench reports one drag step ({drag.group(0) if drag else None})")
+
+        def grown(x, y):
+            return (min(x + ww + S, W) - max(x - S, 0)) * (min(y + wh + S, H) - max(y - S, 0))
+        if drag:
+            bound = grown(3, 3) + grown(19, 3)
+            least = 2 * (ww * wh - 2 * R * R)               # surely composed: both windows' own pixels (corners spared)
+            check(least <= int(drag.group(2)) <= bound,
+                  f"drag step composes {drag.group(2)} pixels, within [{least}, {bound}] (both rectangles grown by {S}); the screen is {W * H}")
+        st = status(vm)
+        check(st is not None and st[:2] == (3, 3) and st[6] == moves0, f"the bench put the window back and counted no moves ({st})")
 
         # the console minimised from its task bar button: the whole wallpaper shows, centre rings and watermark
         def press_btn(x, y):
