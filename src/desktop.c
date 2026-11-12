@@ -900,10 +900,10 @@ static Bool desktop_run(const char* cmd) {
 
 static U0 desktop_help(U0) {
     kprintf("  Desktop (windows: drag by the title bar, close with the red button, a press brings to the front)\n");
-    kprintf("    desktop [status]   desktop on   desktop off   desktop move <x> <y>\n");
+    kprintf("    desktop [status]   desktop on   desktop off   desktop move <x> <y>   desktop bench   desktop heap\n");
     kprintf("    window [list]   window new <cols> <rows> <title>   window text <id> <col> <row> <rrggbb> <text>\n");
     kprintf("    window front <id>   window move <id> <x> <y>   window size <id> <cols> <rows>   window close <id>\n");
-    kprintf("    window min <id>   window restore <id>   (or the task bar along the bottom)\n");
+    kprintf("    window min <id>   window restore <id>   window maximize <id>   (or the task bar along the bottom)\n");
 }
 
 static const ShellExtension s_desktop_shell = { desktop_run, desktop_help, NULL, NULL };

@@ -164,8 +164,8 @@ is measured today: see the
 
   | | Instructions | Screen, windows |
   |---|---:|---|
-  | YesOS Desktop, one idle poll (a pass every 100 ms, so 26 240 a second) | 2 624 | 1280x720 now (1024x768 when first measured), 2 (console and the player, stopped, 8 tracks listed); 0 repaints, 0 pixels composed |
-  | YesOS Desktop, composing the whole screen once, for comparison | 476 339 | the same (plain look; the current look is in the table below) |
+  | YesOS Desktop, one idle poll (a pass every 100 ms, so 26 240 a second) | 2 624 | 1024x768, 2 windows (console and the player, stopped, 8 tracks listed); 0 repaints, 0 pixels composed. The same 2 624 at 1280x720 with the current look (table below) |
+  | YesOS Desktop, composing the whole screen once, for comparison | 476 279 | 1024x768, the same 2 windows, plain look (the run made before the resolution change; the figures for the current look at 1280x720 are in the table below) |
   | `yesos-lab` `wm_render`, one call | 9 911 847 to 9 912 678 (7 samples) | 1280x720, 0 windows (its default desktop: gradient, grid, icons, two HUD widgets, top bar) |
 
   **Cost of the Obsidian look** (all figures from QEMU `-icount shift=0 -smp 1`
@@ -183,17 +183,20 @@ is measured today: see the
   So composing the whole screen takes about 5.2 times the instructions and a
   drag step about 6.2 times; the drag step is the one that follows the pointer.
   Idle is unchanged: nothing is repainted. A drag step composes the window's old
-  and new rectangles, each grown by the 12 pixel shadow, so it composes a little
-  more than a screen's worth (921 600 pixels) of overlapping area; the test
-  checks it never composes more than that. The console is now 100x39 characters
+  and new rectangles, each grown by the 12 pixel shadow, so at 1280x720 it
+  composes 1 116 752 pixels here, more than the 921 600 of the whole screen
+  (the two rectangles overlap). The test bounds it by those two grown
+  rectangles (at most 1 095 881 pixels for the console at 3,3 moved 16 pixels,
+  and at least both windows' own pixels): a step that composed the whole screen
+  fails it, but it does not bound the step by the screen. The console is now 100x39 characters
   (it did not fit above the task bar with 40 rows plus its shadow margin at
-  720 lines). At 1024x768 before any look change the whole-screen compose was
-  476 279 (0.60 per pixel) and the idle poll 2 624; that is a different screen
-  size and is not used for a ratio.
+  720 lines). At 1024x768 with 2 windows, before any look change, the whole-screen
+  compose was 476 279 (0.60 per pixel) and the idle poll 2 624 (the run in the
+  table above); that is a different screen size and is not used for a ratio.
 
-  **Memory**: with the usual 512 MiB, eight windows all maximised hold
+  **Memory** (QEMU with 512 MiB, 1280x720): eight windows all maximised hold
   30 509 952 bytes of heap (5 804 368 with the console alone, 5 912 448 with eight
-  small windows); each maximised window's contents are 159x41 characters, 4
+  small windows, the console among the eight; all three at 1280x720); each maximised window's contents are 159x41 characters, 4
   bytes a pixel. A ninth window is refused. Playing a track while dragging a
   window keeps the audio `underruns` at 0 under QEMU's HD Audio model.
 

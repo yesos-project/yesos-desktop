@@ -705,7 +705,9 @@ def stage2(tmpdir):
         m = vm.send("window new 10 3 one too many", 1.5)
         check("cannot open another window (at most 8" in vm.since(m), "a ninth is refused with 8 maximised")
         need = 8 * (MC * 8) * (MR * 16) * 4                 # the 8 contents surfaces
-        check(h_one is not None and h_small is not None and h_big is not None and h_big[2] == 8, "desktop heap reports 8 windows")
+        if not check(h_one is not None and h_small is not None and h_big is not None and h_big[2] == 8,
+                     f"desktop heap reports 8 windows ({h_one}, {h_small}, {h_big})"):
+            raise SystemExit("desktop heap gave no usable answer")
         print(f"MEMORY: heap_used {h_one[0]} B with the console alone, {h_small[0]} B with 8 small windows, "
               f"{h_big[0]} B with 8 maximised ({h_big[1]} allocations); 8 contents surfaces alone are {need} B")
 
