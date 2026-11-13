@@ -95,8 +95,8 @@ is measured today: see the
 
 - **The Obsidian look**: a dark palette (`include/theme.h`), a pre-built
   wallpaper (a vertical gradient, three faint rings and the words `YesOS
-  Desktop` in the corner), windows with rounded corners (radius 8), a soft
-  shadow 12 pixels wide, a gradient title bar and three round buttons
+  Desktop` centred horizontally, 40 pixels below the middle of the screen),
+  windows with rounded corners (radius 8), a soft shadow 12 pixels wide, a gradient title bar and three round buttons
   (minimise, maximise, close), and a restyled task bar. The default screen is
   1280x720. The **maximise** button (or `window maximize <id>`) fills the screen
   above the task bar, 159x41 characters at 0,0; a second press puts the window

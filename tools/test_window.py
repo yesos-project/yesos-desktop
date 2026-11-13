@@ -576,14 +576,34 @@ def stage2(tmpdir):
         check(f"[WINDOW] {fid} restored to 30x6 characters at {fx},{fy}" in vm.since(m), "window maximize again: restored")
         screen([con, back, front], fid, "window maximize again: restored exactly")
 
-        # a drag that the screen's edge leaves nowhere to go (left and up from 0,0) still ends it
+        # a press on the title bar that goes nowhere (left and up from 0,0) is not a move: it stays maximised,
+        # and the next press of the button still brings back the old place and size
         vm.send(f"window maximize {fid}", 1.5)
         s.drag(300, 10, 250, 5)
-        check(where(fid) == (0, 0, MC, MR) and "maximized" not in flags(vm)[fid],
-              f"dragged left and up from 0,0: nowhere to go, but no longer maximized ({where(fid)})")
-        vm.send(f"window size {fid} 30 6", 1.5)
-        vm.send(f"window move {fid} {fx} {fy}", 1.5)
-        screen([con, back, front], fid, "back to 30x6 at its first place after the drag that went nowhere")
+        check(where(fid) == (0, 0, MC, MR) and "maximized" in flags(vm)[fid],
+              f"dragged left and up from 0,0: nowhere to go, so still maximized ({where(fid)})")
+        s.point(300, 10)                                    # a press and release with no motion at all
+        vm.button("left", True)
+        vm.button("left", False)
+        time.sleep(0.3)
+        check(where(fid) == (0, 0, MC, MR) and "maximized" in flags(vm)[fid],
+              f"a title-bar press without motion: still maximized ({where(fid)})")
+        press(*max_box(big()))
+        check(where(fid) == (fx, fy, 30, 6) and "maximized" not in flags(vm)[fid],
+              f"the button after those presses restores the old place and size ({where(fid)})")
+        screen([con, back, front], fid, "restored to 30x6 at its first place after the presses that went nowhere")
+
+        # the grip of a maximised window starts from its true size: one pixel of motion keeps 159x41
+        vm.send(f"window maximize {fid}", 1.5)
+        gx, gy = big().w - B - GRIP_INSET - 1, big().h - B - GRIP_INSET - 1
+        s.drag(gx, gy, gx - 1, gy, steps=1)
+        check(where(fid) == (0, 0, MC, MR) and "maximized" in flags(vm)[fid],
+              f"grip moved one pixel: still {MC}x{MR} and maximized ({where(fid)})")
+        vm.send(f"window size {fid} {MC} {MR}", 1.5)
+        check(where(fid) == (0, 0, MC, MR) and "maximized" in flags(vm)[fid],
+              f"window size {MC} {MR} on a maximised window: unchanged ({where(fid)})")
+        press(*max_box(big()))
+        check(where(fid) == (fx, fy, 30, 6), f"and the button still restores the old size ({where(fid)})")
 
         # dragged: not maximised any more, the size kept
         vm.send(f"window maximize {fid}", 1.5)
@@ -943,6 +963,23 @@ def main():
         check(st is not None and st[:2] == (3, 3), f"desktop on: the window where it was ({st})")
 
         # a smaller mode: the console shrinks to fit, the window stays whole
+        # a maximised window other than the console follows the mode change: maximised for the new screen
+        m = vm.send("window new 30 6 Mx", 1.5)
+        mid = int(re.search(r"\[WINDOW\] (\d+) \"Mx\"", vm.since(m)).group(1))
+        vm.send(f"window maximize {mid}", 1.5)
+        vm.send("display mode 800 600", 2)
+        mc8, mr8 = (800 - 2 * B) // 8, (600 - TASKBAR_H - 2 * B - T) // 16
+        e = [x for x in listing(vm) if int(x[0]) == mid]
+        check(len(e) == 1 and (int(e[0][2]), int(e[0][3]), int(e[0][6]), int(e[0][7])) == (0, 0, mc8, mr8) and
+              "maximized" in flags(vm)[mid],
+              f"800x600: the maximised window is {mc8}x{mr8} at 0,0, still maximized ({e})")
+        vm.send(f"window maximize {mid}", 1.5)
+        e = [x for x in listing(vm) if int(x[0]) == mid]
+        check(len(e) == 1 and (int(e[0][6]), int(e[0][7])) == (30, 6) and "maximized" not in flags(vm)[mid] and
+              int(e[0][2]) + int(e[0][4]) <= 800 and int(e[0][3]) + int(e[0][5]) <= 600 - TASKBAR_H,
+              f"800x600: restored to 30x6, on the screen ({e})")
+        vm.send(f"window close {mid}", 1.5)
+        vm.send("display mode 1280 720", 2)
         vm.send("display mode 800 600", 2)
         st = status(vm)
         cols, rows = (800 - 2 * B - 32) // 8, (600 - TASKBAR_H - 2 * B - T - 32) // 16

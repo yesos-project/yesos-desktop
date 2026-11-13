@@ -358,7 +358,14 @@ Bool desktop_resize(U32 id, U32 cols, U32 rows) {
     if (!w || !w->resizable || !g.on) return FALSE;
     if (cols < WIN_MIN_COLS) cols = WIN_MIN_COLS;
     if (rows < WIN_MIN_ROWS) rows = WIN_MIN_ROWS;
-    fit(&cols, &rows);
+    if (w->maximized) {                             // judge it by its true size: no margin below the maximum
+        U32 mc, mr;
+        max_size(&mc, &mr);
+        if (cols > mc) cols = mc;
+        if (rows > mr) rows = mr;
+    } else {
+        fit(&cols, &rows);
+    }
     if (cols == w->cols && rows == w->rows) return TRUE;
     if (!apply_size(w, cols, rows, FALSE, 0, 0)) return FALSE;
     w->maximized = FALSE;                           // no longer the size it was maximised to
@@ -559,7 +566,10 @@ static U0 layout(U0) {
         Window* w = &s_win[i];
         U32 mc, mr;
         max_size(&mc, &mr);
-        if (w->maximized && (w->cols != mc || w->rows != mr)) w->maximized = FALSE;   // another mode: no longer the screen's size
+        if (w->maximized && w->id != 0) {           // still maximised: the new screen's size (the console is done above)
+            if (apply_size(w, mc, mr, TRUE, 0, 0)) continue;
+            w->maximized = FALSE;                   // no memory for it: stays as it is, no longer maximised
+        }
         clamp(w, &w->x, &w->y);
     }
     g.dragging = g.resizing = FALSE;
@@ -677,9 +687,7 @@ U0 desktop_pointer(I32 x, I32 y, U32 buttons) {
             desktop_resize(w->id, c > 0 ? (U32)c : 1, r > 0 ? (U32)r : 1);
         }
     } else if (g.dragging) {
-        Window* w = desktop_window(g.drag_id);
-        if (w) w->maximized = FALSE;                // dragged: no longer maximised, whatever the clamp leaves
-        desktop_move(g.drag_id, x - g.grab_dx, y - g.grab_dy);
+        desktop_move(g.drag_id, x - g.grab_dx, y - g.grab_dy);   // clears maximized only if it really moves
     }
 }
 
