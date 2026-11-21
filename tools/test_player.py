@@ -346,7 +346,7 @@ def run(vm, shot, d_files=None):
         def open_player():
             nonlocal win
             s.clear_terminal()
-            click(tw.TASK_GAP + tw.START_BTN_W // 2, H - tw.TASKBAR_H + tw.TASKBAR_H // 2)
+            click(*tw.YESOS_BTN)                                    # the start menu
             w = tl.windows(vm)
             if len(w) < 2:
                 check(False, f"Start opens the menu ({w})")
@@ -473,9 +473,8 @@ def run(vm, shot, d_files=None):
         f1 = audio_counts(vm)
         check(get(vm, "audio.state") == "playing" and f1[1] > f0[1], f"minimised: playback continues (frames played {f0[1]} -> {f1[1]})")
         check(r1 == r0, f"minimised: dd_repaints stops growing ({r0} -> {r1})")
-        bw = tw.task_btn_w(W, 2)
-        click(tw.TASK_X0 + (bw + tw.TASK_GAP) + bw // 2, H - tw.TASKBAR_H + tw.TASKBAR_H // 2, 1.0)
-        check(tl.windows(vm)[pid][4] == "", "the task bar button restores the player")
+        click(*tw.dock_icon(4, vm.read_probe()), 1.0)             # Console, Files, About, Counter, Player
+        check(tl.windows(vm)[pid][4] == "", "the dock's Player icon restores the player")
         vm.send("svc act audio.pause", 0.8)
         time.sleep(0.6)
         sync()

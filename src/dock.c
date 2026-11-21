@@ -1,0 +1,199 @@
+// ============================================================================
+// YesOS Desktop - the dock (see shellbar.h): a panel whose document is made
+// here from the launcher's last scan and the windows open (an icon is a
+// sprite with an action), the dots and the separator drawn over it, and the
+// actions its icons run.
+// ============================================================================
+
+#include "shellbar.h"
+#include "doldoc.h"
+#include "display.h"
+#include "files.h"
+#include "kprintf.h"
+#include "launcher.h"
+#include "memory.h"
+#include "shell.h"
+#include "svc.h"
+
+#define DOCK_SRC_MAX   (DOCK_MAX * 96)
+#define DOCK_STEP      (DOCK_ICON + 8)  // an icon and the layout's gap after a sprite
+#define DOCK_SEP_W     8                // the one-space text before the first generic icon
+
+typedef struct {
+    char tag[WIN_TAG_MAX];              // the windows it stands for; "" for a generic icon
+    U32  win;                           // a generic icon: its window's id
+    U32  sprite;                        // DD_SP_*
+    Bool run;
+} DockEntry;
+
+static Window*   s_panel;
+static DockEntry s_ent[DOCK_MAX];
+static U32       s_n;
+static I32       s_sep = -1;
+static char      s_src[DOCK_SRC_MAX];
+
+typedef struct { const char* tag; U32 sprite; } Builtin;
+static const Builtin s_builtin[] = { { ":console", DD_SP_TERMINAL }, { ":files", DD_SP_FILES } };
+#define N_BUILTIN (sizeof(s_builtin) / sizeof(s_builtin[0]))
+
+// The newest window with this tag: the focused one if it has it, else the one opened last.
+static Window* window_of(const char* tag) {
+    Window* list[WIN_MAX];
+    U32 n = desktop_windows(list);
+    Window* f = desktop_window(desktop_state()->focus);
+    if (f && StrCmp(f->tag, tag) == 0) return f;
+    for (U32 i = n; i-- > 0;) if (StrCmp(list[i]->tag, tag) == 0) return list[i];
+    return NULL;
+}
+
+static I32 width_of(U32 n, Bool sep) { return 2 * DOCK_PADX + (I32)n * DOCK_STEP - 8 + (sep ? DOCK_SEP_W : 0); }
+
+static Bool add(const char* tag, U32 win, U32 sprite, I32 room, Bool sep) {
+    if (s_n >= DOCK_MAX || width_of(s_n + 1, sep) > room) return FALSE;
+    DockEntry* e = &s_ent[s_n++];
+    StrNCpy(e->tag, tag, WIN_TAG_MAX);
+    e->tag[WIN_TAG_MAX - 1] = '\0';
+    e->win = win;
+    e->sprite = sprite;
+    e->run = tag[0] ? window_of(tag) != NULL : TRUE;
+    return TRUE;
+}
+
+static Bool has_entry(const char* tag) {
+    for (U32 i = 0; i < s_n && (s_sep < 0 || i < (U32)s_sep); i++) if (StrCmp(s_ent[i].tag, tag) == 0) return TRUE;
+    return FALSE;
+}
+
+static const char* sprite_name(U32 id) {
+    switch (id) {
+    case DD_SP_TORUS: return "torus";
+    case DD_SP_TERMINAL: return "terminal";
+    case DD_SP_FILES: return "files";
+    case DD_SP_AUDIO: return "audio";
+    case DD_SP_SYSTEM: return "system";
+    case DD_SP_CLOCK: return "clock";
+    case DD_SP_LOGO: return "logo";
+    case DD_SP_GENERIC: return "generic";
+    default: return "cross";
+    }
+}
+
+// The entries, in order, as many as fit in room pixels.
+static U0 collect(I32 room) {
+    s_n = 0;
+    s_sep = -1;
+    Bool full = FALSE;
+    for (U32 i = 0; i < N_BUILTIN && !full; i++) full = !add(s_builtin[i].tag, 0, s_builtin[i].sprite, room, FALSE);
+    for (U32 i = 0; i < launcher_count() && !full; i++)
+        full = !add(launcher_app_name(i), 0, launcher_app_sprite(i), room, FALSE);
+    Window* list[WIN_MAX];
+    U32 n = desktop_windows(list);
+    for (U32 i = 0; i < n && !full; i++) {
+        if (StrCmp(list[i]->tag, ":menu") == 0 || has_entry(list[i]->tag)) continue;
+        I32 at = (I32)s_n;
+        if (s_sep < 0) s_sep = at;
+        if (!add("", list[i]->id, DD_SP_GENERIC, room, TRUE)) { if (s_sep == at) s_sep = -1; full = TRUE; }
+    }
+}
+
+static U0 build_src(U0) {
+    U32 len = 0;
+    s_src[0] = '\0';
+    for (U32 i = 0; i < s_n; i++) {
+        char one[96];
+        if ((I32)i == s_sep) {
+            s_src[len++] = ' ';                             // room for the separator
+            s_src[len] = '\0';
+        }
+        if (s_ent[i].tag[0])
+            ksnprintf(one, sizeof(one), "$$SP,\"%s\",%u,%u,\"dock.open %s\"$$", sprite_name(s_ent[i].sprite),
+                      (U64)DOCK_ICON, (U64)DOCK_ICON, s_ent[i].tag);
+        else
+            ksnprintf(one, sizeof(one), "$$SP,\"generic\",%u,%u,\"dock.win %u\"$$", (U64)DOCK_ICON, (U64)DOCK_ICON,
+                      (U64)s_ent[i].win);
+        for (const char* c = one; *c && len + 1 < DOCK_SRC_MAX; c++) s_src[len++] = *c;
+        s_src[len] = '\0';
+    }
+}
+
+// The dots under the running icons and the separator before the first generic one.
+static U0 overlay(Window* w) {
+    Dd* d = dd_panel_doc(w);
+    U32 k = 0;
+    for (U32 i = 0; d && i < d->count && k < s_n; i++) {
+        const DdEntry* e = &d->e[i];
+        if (e->kind != DD_SPRITE) continue;
+        I32 x = DOCK_PADX + e->x, y = DOCK_PADY + e->y;
+        if (s_ent[k].run) surf_circle(&w->content, x + DOCK_ICON / 2, y + DOCK_ICON - 1 + DOCK_DOT_DY, DOCK_DOT_R, THEME_ACCENT);
+        if ((I32)k == s_sep) surf_fill(&w->content, x - 8, DOCK_PADY + (DOCK_ICON - DOCK_SEP_H) / 2, 1, DOCK_SEP_H, THEME_BORDER);
+        k++;
+    }
+    topbar_probe.ndock = s_n;
+    topbar_probe.sep = s_sep;
+    for (U32 i = 0; i < s_n; i++) {
+        topbar_probe.sprite[i] = (U8)s_ent[i].sprite;
+        topbar_probe.run[i] = s_ent[i].run ? 1 : 0;
+    }
+    topbar_probe.seq++;
+}
+
+U0 dock_rebuild(U0) {
+    DisplayState* d = display_state();
+    if (!s_panel || !d->ready || !desktop_state()->on) return;
+    I32 room = (I32)d->width - 2 * DOCK_MARGIN;
+    collect(room);
+    build_src();
+    if (!dd_panel_set(s_panel, s_src, StrLen(s_src), DOCK_PADX, DOCK_PADY, overlay, NULL)) {
+        kprintf("dock: no memory for the dock\n");
+        return;
+    }
+    I32 cw, ch;
+    dd_panel_measure(s_panel, (I32)d->width, &cw, &ch);
+    U32 w = (U32)(cw + 2 * DOCK_PADX);
+    // desktop_panel_place composes the old place and the new one (with the ground only), dd_panel_draw the icons.
+    if (!desktop_panel_place(s_panel, ((I32)d->width - (I32)w) / 2, (I32)d->height - DOCK_STRIP, w, DOCK_H)) return;
+    dd_panel_draw(s_panel);
+}
+
+// ---- actions ----------------------------------------------------------------------------
+
+// dock.open TAG: the newest window of that entry to the front (restored if minimised), or the entry opened.
+static U0 act_open(const char* tag) {
+    if (tag[0] == '@') {                                    // @N: the first app whose sprite is N
+        U32 sp = (U32)shell_parse_uint(tag + 1);
+        for (U32 i = 0; i < launcher_count(); i++)
+            if (launcher_app_sprite(i) == sp) { act_open(launcher_app_name(i)); return; }
+        kprintf("[DOCK] no app has sprite %u\n", (U64)sp);
+        return;
+    }
+    Window* w = window_of(tag);
+    if (w) {
+        desktop_front(w->id);                               // restores it too if minimised
+        return;
+    }
+    if (StrCmp(tag, ":files") == 0) {
+        if (!files_open("/")) kprintf("[DOCK] cannot open the file browser: no room for a window\n");
+    } else if (tag[0] && tag[0] != ':') {
+        char why[96];
+        launcher_run(tag, why, sizeof(why));                // says why on the console if it cannot
+    }
+}
+
+static U0 act_win(const char* arg) {
+    U32 id = (U32)shell_parse_uint(arg);
+    Window* w = desktop_window(id);
+    if (!w) return;
+    desktop_front(id);                                      // restores it too if minimised
+}
+
+static const SvcItem s_items[] = {
+    { "dock.open", NULL, NULL, act_open },
+    { "dock.win",  NULL, NULL, act_win },
+};
+
+U0 dock_init(U0) {
+    svc_register(s_items, sizeof(s_items) / sizeof(s_items[0]));
+    s_panel = desktop_new_panel(TRUE, THEME_CARD, DOCK_ALPHA, TRUE);
+    if (!s_panel) { kprintf("dock: no panel slot\n"); return; }
+    dock_rebuild();
+}

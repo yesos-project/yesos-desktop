@@ -397,7 +397,7 @@ def boot_hostile(tmpdir):
         w = tl.windows(vm)
         nid = max(w)
         check(sorted(w) == [0, eid, nid] and w[nid][0] == tl.MENU_TITLE, f"choosing an app that needs the busy cell reopens the menu ({w})")
-        mw2 = tw.Win(nid, 0, tl.H - tw.TASKBAR_H - (2 * tw.B + tw.T + mw.rows * 16), 64, mw.rows, tl.MENU_TITLE)
+        mw2 = tw.Win(nid, 0, tw.TOP, 64, mw.rows, tl.MENU_TITLE)
         mw2.content = td.picture(md.e, 0, BUSY, 64, mw.rows)[0]
         epos2 = w[eid]
         ewin2 = tw.Win(eid, epos2[1], epos2[2], COLS, ROWS, "Echo")

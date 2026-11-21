@@ -30,6 +30,8 @@ typedef struct {
     U32  sprite;                           // DD_SP_*
 } App;
 
+U0 (*launcher_on_scan)(U0);
+
 static App      s_app[LAUNCHER_MAX];
 static U32      s_napps;
 static VFSEntry s_ent[SCAN_MAX];           // /APPS
@@ -94,9 +96,25 @@ static const char* sprite_name(U32 id) {
     case DD_SP_TERMINAL: return "terminal";
     case DD_SP_FILES:    return "files";
     case DD_SP_AUDIO:    return "audio";
+    case DD_SP_SYSTEM:   return "system";
+    case DD_SP_CLOCK:    return "clock";
+    case DD_SP_LOGO:     return "logo";
+    case DD_SP_GENERIC:  return "generic";
     default:             return "cross";                   // 1, and the default for anything else
     }
 }
+
+U32 launcher_sprite_id(U32 n) {
+    switch (n) {
+    case DD_SP_TORUS: case DD_SP_TERMINAL: case DD_SP_FILES: case DD_SP_AUDIO:
+    case DD_SP_SYSTEM: case DD_SP_CLOCK: case DD_SP_LOGO: case DD_SP_GENERIC: return n;
+    default: return DD_SP_CROSS;
+    }
+}
+
+U32         launcher_count(U0) { return s_napps; }
+const char* launcher_app_name(U32 i) { return i < s_napps ? s_app[i].name : ""; }
+U32         launcher_app_sprite(U32 i) { return i < s_napps ? launcher_sprite_id(s_app[i].sprite) : DD_SP_CROSS; }
 
 // Is /APPS/name an app? TRUE with the path of its APP.DD, its label and sprite; else FALSE with the reason.
 static Bool check_app(const char* name, char* path, char* label, U32* sprite, char* why, U32 why_max) {
@@ -162,6 +180,7 @@ U32 launcher_scan(U0) {
     }
     if (left_out)
         kprintf("[LAUNCHER] %u app(s) left out: only the first %u by name are listed\n", (U64)left_out, (U64)LAUNCHER_MAX);
+    if (launcher_on_scan) launcher_on_scan();
     return s_napps;
 }
 
@@ -192,6 +211,7 @@ static Window* run_app(const char* name, char* why, U32 why_max) {
         }
         Window* w = dd_open(path, why, why_max);           // its folder is the base of its open: links
         if (w) {
+            desktop_set_tag(w, name);                      // its dock icon
             if (cell >= 0) apps_bind_doc(cell, w, name);
             return w;
         }
@@ -284,12 +304,13 @@ U0 launcher_menu(U0) {
     Window* w = dd_open_source(s_src, StrLen(s_src), NULL, "Applications");
     if (!w) { kprintf("[LAUNCHER] menu not opened: out of memory\n"); return; }
     s_menu_id = w->id;
+    desktop_set_tag(w, ":menu");                            // no dock icon
     s_menu_orig_key = w->on_key;
     w->on_key = menu_key;
     // Room for every row (the sprite's three cells, the button's label and two more, a spare) and the
     // status line; desktop_resize keeps it on the screen, and the document scrolls if it is longer.
     desktop_resize(w->id, 3 + wide + 2 + 1, (rows * MENU_ROW_H + FONT_HEIGHT - 1) / FONT_HEIGHT + 1);
-    desktop_move(w->id, 0, 0x7FFFFFF);                      // clamped: bottom edge on the task bar, left edge on the screen's
+    desktop_move(w->id, 0, 0);                              // clamped: just below the top bar, at the left
 }
 
 static U0 on_start(U0) {
@@ -343,7 +364,7 @@ static U0 act_app(const char* arg) {
     if (!w) return;
     if (w->cols < MENU_WHY_COLS) {
         desktop_resize(w->id, MENU_WHY_COLS, w->rows);
-        desktop_move(w->id, 0, 0x7FFFFFF);
+        desktop_move(w->id, 0, 0);
     }
     dd_set_status(w, why);
 }
@@ -392,7 +413,7 @@ static Bool apps_cmd(const char* cmd) {
 }
 
 static U0 apps_help(U0) {
-    kprintf("  Applications (folders in /APPS with an APP.DD; the Start button opens the menu)\n");
+    kprintf("  Applications (folders in /APPS with an APP.DD; the YesOS button opens the menu)\n");
     kprintf("    apps   apps run <name>   apps menu\n");
 }
 

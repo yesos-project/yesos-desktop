@@ -1,0 +1,311 @@
+#!/usr/bin/env python3
+"""
+The shell (phase 2): the top bar and the dock, which replace the task bar. Boots YesOS Desktop with a
+display, keyboard, tablet and an HD Audio controller (no sound device), /MUSIC holding one WAV, and
+the default apps (About, Counter, Player). Checks, by clicks through QMP and against the models of
+test_window.py (top bar and dock computed from the rules of include/shellbar.h, their dynamic texts and
+icons read from the kernel's ShellProbe at every screendump):
+
+- the dock lists Console, Files and the /APPS apps in the menu's order, with their sprites; only the
+  console runs; the whole screen is pixel for pixel the model;
+- truth: the uptime badge is the `uptime` command's minutes, the RAM badge is `desktop heap` rounded to
+  MiB over `mem`'s total, the audio badge is the audio service's state (stopped, playing, paused), the
+  title is the focused window's; a changing badge repaints only its own box (`doc status`);
+- a click on an icon opens the app, a second raises its window, a minimised one is restored, no second
+  window opens; a dot marks each running entry;
+- a document opened with `doc open` gets a generic icon after a separator, which raises it; it goes
+  when the window closes;
+- a folder written into /APPS while running shows in the dock when the menu next opens (the YesOS
+  button), not before; the menu has no icon;
+- the uptime and RAM badges print the figures on the console and bring it forward; the audio badge
+  raises the app with the audio sprite.
+Non-zero exit status on failure.
+"""
+import os
+import re
+import shutil
+import sys
+import tempfile
+import time
+
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(os.path.dirname(HERE), "core", "tools"))
+import test_input as ti  # noqa: E402
+import test_window as tw  # noqa: E402
+import test_audio as ta  # noqa: E402
+import redsea_injector  # noqa: E402
+
+harness = ti.harness
+failures = []
+W, H = tw.W, tw.H
+TERMINAL, FILES, TORUS, CROSS, AUDIO, CLOCK, GENERIC = 7, 8, 2, 1, 9, 11, 13
+MIB = 1024 * 1024
+
+
+def check(cond, label):
+    print(("  PASS  " if cond else "  FAIL  ") + label, flush=True)
+    if not cond:
+        failures.append(label)
+    return cond
+
+
+class AudioVM(ti.InputYesOS):
+    def __init__(self, disk, port, qmp):
+        orig = harness.subprocess.Popen
+
+        def popen(cmd, *a, **kw):
+            return orig(list(cmd) + ["-audiodev", "none,id=snd0", "-device", "intel-hda,id=hda0",
+                                     "-device", "hda-output,bus=hda0.0,audiodev=snd0"], *a, **kw)
+
+        harness.subprocess.Popen = popen
+        try:
+            super().__init__(disk, port, qmp)
+        finally:
+            harness.subprocess.Popen = orig
+
+
+class Named:
+    """A stand-in for the focused window in the panel model (only its id and title matter)."""
+
+    def __init__(self, wid, title):
+        self.id, self.title, self.minimized = wid, title, False
+
+
+def compare(got, want, label):
+    diff = np.any(got != want, axis=2)
+    bad = int(diff.sum())
+    where = ""
+    if bad:
+        ys, xs = np.nonzero(diff)
+        where = f" (x {xs.min()}..{xs.max()}, y {ys.min()}..{ys.max()})"
+    check(bad == 0, f"{label}: {bad} pixel(s) differ{where}")
+
+
+def windows(vm):
+    m = vm.send("window list", 1.5)
+    return {int(i): (t, rest) for i, t, rest in
+            re.findall(r"  (\d+): \"(.*?)\" at -?\d+,-?\d+, \d+x\d+ pixels, \d+x\d+ characters([^\n\r]*)", vm.since(m))}
+
+
+def focused(vm):
+    return next((i for i, (_, rest) in windows(vm).items() if ", focused" in rest), None)
+
+
+def strips(vm, shot, focus_id, title, label):
+    """The top bar's and the dock's strips of the screen against the panel model (the windows stay clear of
+    both, the pointer too)."""
+    got = vm.screendump(shot)
+    surf = tw.pack(tw.wallpaper(W, H))
+    tw.panels(surf, W, H, [Named(focus_id, title)], focus_id)
+    want = tw.unpack(surf)
+    for name, a, b in (("top bar", 0, tw.TOP), ("dock", H - tw.STRIP, H)):
+        diff = np.any(got[a:b] != want[a:b], axis=2)
+        bad = int(diff.sum())
+        where = ""
+        if bad:
+            ys, xs = np.nonzero(diff)
+            where = f" (x {xs.min()}..{xs.max()}, y {a + ys.min()}..{a + ys.max()})"
+        check(bad == 0, f"{label}: the {name} pixel for pixel: {bad} pixel(s) differ{where}")
+    return ti.PROBE
+
+
+def live(vm):
+    m = vm.send("doc status", 1.0)
+    r = re.search(r"panels: \d+ bound, (\d+) element repaints, (\d+) pixels repainted", vm.since(m))
+    return (int(r.group(1)), int(r.group(2))) if r else (-1, -1)
+
+
+def svc_get(vm, name):
+    m = vm.send(f"svc get {name}", 0.8)
+    r = re.search(r'\[SVC\] ' + re.escape(name) + r' = "([^"]*)"', vm.since(m))
+    return r.group(1) if r else None
+
+
+def truth_ram(vm, label):
+    time.sleep(0.4)                                          # past one poll
+    m = vm.send("desktop heap", 1.2)
+    r = re.search(r"desktop heap: (\d+) bytes used", vm.since(m))
+    p = vm.read_probe()
+    m = vm.send("mem", 1.5)
+    t = re.search(r"Total RAM detected\s*: (\d+) MB", vm.since(m))
+    if not check(r is not None and t is not None and p is not None, f"{label}: desktop heap, mem and the probe answer"):
+        return
+    want = f"RAM {(int(r.group(1)) + MIB // 2) // MIB}/{int(t.group(1))} MiB"
+    check(p.vals[2] == want, f"{label}: the RAM badge {p.vals[2]!r} is the heap in use rounded to MiB over the RAM ({want!r})")
+
+
+def truth_uptime(vm, label):
+    p = vm.read_probe()
+    m = vm.send("uptime", 1.0)
+    r = re.search(r"Uptime: (\d+)\.(\d+) seconds", vm.since(m))
+    if not check(r is not None and p is not None, f"{label}: uptime and the probe answer"):
+        return
+    mins = int(r.group(1)) // 60
+    ok = [f"Up {k // 60}h {k % 60:02d}m" for k in (mins, mins - 1)]   # the badge was read up to a poll before
+    check(p.vals[1] in ok, f"{label}: the uptime badge {p.vals[1]!r} is the uptime in whole minutes ({r.group(1)} s: {ok[0]!r})")
+    return int(r.group(1))
+
+
+def badge_box(k):
+    return (tw.BADGES[k] + 2) * 8 * 17
+
+
+def main():
+    tmpdir = tempfile.mkdtemp(prefix="yesos_dock_")
+    disk = os.path.join(tmpdir, "disk.img")
+    shot = os.path.join(tmpdir, "shot.ppm")
+    shutil.copyfile(harness.SRC_DISK, disk)
+    wav = ta.wav_bytes(48000, 2, np.zeros((48000 * 40, 2), dtype=np.int16))   # 40 s of silence: still playing when paused
+    check(redsea_injector.inject_bytes(disk, wav, "MUSIC/A.WAV"), "MUSIC/A.WAV put on the disk")
+    vm = AudioVM(disk, 40000 + os.getpid() % 20000, os.path.join(tmpdir, "qmp.sock"))
+    try:
+        check(vm.wait_for("YesOS [", 90), "system boots with a display, keyboard, tablet and HD Audio")
+        s = tw.Session(vm)
+        s.point(1000, 300)
+        con = tw.Win(0, tw.CON_X, tw.CON_Y, tw.COLS, tw.ROWS, tw.TITLE, closable=False)
+
+        def click(x, y, wait=1.0):
+            s.point(x, y)
+            vm.button("left", True)
+            vm.button("left", False)
+            time.sleep(wait)
+            s.point(1000, 300)
+
+        def icon(k, wait=1.5):
+            click(*tw.dock_icon(k, vm.read_probe()), wait)
+
+        p = vm.read_probe()
+        check(p is not None and p.magic == 0x53484C50, f"the shell probe is in memory ({p})")
+        check(p.sprite == [TERMINAL, FILES, TORUS, CROSS, AUDIO] and p.run == [1, 0, 0, 0, 0] and p.sep == -1,
+              f"the dock: Console, Files, About, Counter, Player (menu order, their sprites); only the console runs ({p})")
+        s.clear_terminal()
+        con.content = s.client()
+        compare(vm.screendump(shot), tw.compose(W, H, [con], 0, s.ptr), "boot: the whole screen with the top bar and the dock")
+        p = ti.PROBE
+        check(p.vals[0] == tw.TITLE, f"the title is the focused window's ({p.vals[0]!r})")
+        check(p.vals[3] == "Audio stopped" and svc_get(vm, "audio.state") == "stopped",
+              f"the audio badge is the audio service's state ({p.vals[3]!r})")
+        truth_ram(vm, "boot")
+        truth_uptime(vm, "boot")
+
+        # a changing badge repaints its own box and nothing else
+        r0, px0 = live(vm)
+        p0 = vm.read_probe()
+        vm.send("svc act audio.play 0", 1.5)
+        r1, px1 = live(vm)
+        p1 = vm.read_probe()
+        changed = [k for k in range(3) if p0.vals[k + 1] != p1.vals[k + 1]]
+        check(p1.vals[3] == "Audio playing" and svc_get(vm, "audio.state") == "playing", f"playing: the badge says so ({p1.vals[3]!r})")
+        check(3 - 1 in changed and r1 - r0 == len(changed) and px1 - px0 == sum(badge_box(k) for k in changed),
+              f"each badge that changed ({changed}) repainted once, only its own box: {r1 - r0} repaints, {px1 - px0} pixels")
+        vm.send("svc act audio.pause", 1.5)
+        st, pv = svc_get(vm, "audio.state"), vm.read_probe().vals[3]
+        check(pv == "Audio paused" and st == "paused", f"paused: the badge says so ({pv!r}, audio.state {st!r})")
+        vm.send("svc act audio.stop", 1.5)
+        check(vm.read_probe().vals[3] == "Audio stopped", "stopped again")
+
+        # Files: opened by its icon, a dot
+        icon(1)
+        w = windows(vm)
+        check(sorted(w) == [0, 1] and w[1][0] == "Files: /" and focused(vm) == 1, f"the Files icon opens the file browser ({w})")
+        p = strips(vm, shot, 1, "Files: /", "Files open")
+        check(p.run == [1, 1, 0, 0, 0], f"a dot under Files now ({p.run})")
+        check(p.vals[0] == "Files: /", f"the title follows the focus ({p.vals[0]!r})")
+        # Player: opened by its icon
+        icon(4, 2.5)
+        w = windows(vm)
+        pid = max(w)
+        check(len(w) == 3 and w[pid][0] == "Player" and focused(vm) == pid, f"the Player icon opens the player ({w})")
+        p = strips(vm, shot, pid, "Player", "Player open")
+        check(p.run == [1, 1, 0, 0, 1], f"dots under Console, Files and Player ({p.run})")
+        # a second click raises, no second window
+        icon(1)
+        check(len(windows(vm)) == 3 and focused(vm) == 1, "the Files icon again: the browser to the front, no new window")
+        vm.send(f"window min {pid}", 1.5)
+        check(", minimized" in windows(vm)[pid][1], "the player minimised")
+        p = strips(vm, shot, focused(vm), windows(vm)[focused(vm)][0], "player minimised")
+        check(p.run[4] == 1, "a minimised app still has its dot")
+        icon(4)
+        w = windows(vm)
+        check(len(w) == 3 and ", minimized" not in w[pid][1] and focused(vm) == pid,
+              f"the Player icon restores the minimised player, in front ({w})")
+        truth_ram(vm, "three windows")
+
+        # a document opened by hand: a generic icon after a separator
+        m = vm.send("doc open /APPS/ABOUT/APP.DD", 2)
+        r = re.search(r"\[DOC\] window (\d+)", vm.since(m))
+        did = int(r.group(1)) if r else -1
+        p = strips(vm, shot, did, "About", "a document with no entry")
+        check(p.ndock == 6 and p.sep == 5 and p.sprite[5] == GENERIC and p.run[5] == 1,
+              f"the document has a generic icon after the separator, with a dot ({p})")
+        check(p.run[2] == 0, "the About app's own icon has no dot: that window is not the app's")
+        vm.send("window front 0", 1.5)
+        icon(5)
+        check(focused(vm) == did, "the generic icon brings its window to the front")
+        icon(2, 2.5)
+        w = windows(vm)
+        aid = max(w)
+        p = vm.read_probe()
+        check(aid != did and w[aid][0] == "About" and p.run[2] == 1 and p.ndock == 6,
+              f"the About icon opens the app itself, which has its dot; the document keeps its generic icon ({p})")
+        vm.send(f"window close {did}", 1.5)
+        p = strips(vm, shot, focused(vm), windows(vm)[focused(vm)][0], "the document closed")
+        check(p.ndock == 5 and p.sep == -1, f"its generic icon and the separator are gone ({p})")
+
+        # rescanned when the menu opens, not before
+        vm.send('write /APPS/ZAPP/APP.DD $$APP,"Zed",11$$', 1.5)
+        check(vm.read_probe().ndock == 5, "a folder written to /APPS: not in the dock yet")
+        click(*tw.YESOS_BTN, 1.5)
+        w = windows(vm)
+        mid = max(w)
+        p = vm.read_probe()
+        check(w[mid][0] == "Applications" and focused(vm) == mid, f"the YesOS button opens the start menu ({w})")
+        check(p.ndock == 6 and p.sprite[5] == CLOCK and p.sep == -1,
+              f"the menu scanned /APPS: Zed in the dock with its clock icon, the menu has no icon ({p})")
+        p = strips(vm, shot, mid, "Applications", "the menu open, Zed in the dock")
+        vm.tap("esc")
+        time.sleep(1)
+        check(mid not in windows(vm), "Escape closes the menu")
+
+        # `apps` scans /APPS too, with no window opened or closed: the dock follows the scan itself
+        vm.send('write /APPS/YAPP/APP.DD $$APP,"Yonder",12$$', 1.5)
+        check(vm.read_probe().ndock == 6, "another folder written to /APPS: not in the dock yet")
+        vm.send("apps", 2)
+        p = vm.read_probe()
+        check(p.ndock == 7 and 12 in p.sprite and len(windows(vm)) == 4,
+              f"after `apps` (a scan, no window change) Yonder is in the dock with its logo icon ({p})")
+
+        # the badges are buttons
+        vm.send(f"window front {pid}", 1.5)
+        mark = len(vm.output())
+        click(W - tw.tb_right_w() + tw.TB_PADX + 20, tw.TB_PADY_R + 8)
+        out = vm.output()[mark:]
+        check("[TOPBAR] uptime" in out and focused(vm) == 0, "the uptime badge prints the figures and brings the console forward")
+        mark = len(vm.output())
+        click(W - tw.tb_right_w() + tw.TB_PADX + (tw.BADGES[0] + 2) * 8 + 8 + 20, tw.TB_PADY_R + 8)
+        check("[TOPBAR] uptime" in vm.output()[mark:], "so does the RAM badge")
+        click(W - tw.TB_PADX - 20, tw.TB_PADY_R + 8)
+        check(focused(vm) == pid, "the audio badge raises the app with the audio sprite (the player)")
+
+        # the uptime badge again, after more than a minute
+        up = truth_uptime(vm, "later") or 0
+        if up < 70:
+            time.sleep(70 - up)
+            truth_uptime(vm, "after a minute")
+        truth_ram(vm, "at the end")
+        check("FATAL" not in vm.output() and "RISC-V EXCEPTION" not in vm.output(), "no kernel faults")
+    finally:
+        vm.stop()
+        shutil.rmtree(tmpdir, ignore_errors=True)
+    print()
+    if failures:
+        print(f"{len(failures)} check(s) FAILED")
+        sys.exit(1)
+    print("All checks passed")
+
+
+if __name__ == "__main__":
+    main()

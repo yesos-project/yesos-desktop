@@ -22,7 +22,7 @@ Four boots:
    the menu, choosing an entry still opens the app.
 2. A disk with no /APPS: the default About app is written, listed and opens.
 3. 35 valid apps: the first 32 by name are listed, the console says three were
-   left out, the menu is cut to the space above the task bar and scrolls.
+   left out, the menu is cut to the work area and scrolls.
 4. A disk with no RedSea volume: no crash, the menu has the two built-ins.
 
 Non-zero exit status on failure.
@@ -51,7 +51,7 @@ W, H = 1280, 720
 LAUNCHER_MAX = 32
 ROW_H = 20                                       # a button's height: a row of the menu
 WHEEL_NOTCH = 54                                              # dd_window.c DD_WHEEL_STEP: 3 * DD_LINE_STEP (18)
-FIT_ROWS = (H - tw.TASKBAR_H - 2 * tw.B - tw.T - 32) // 16     # the most rows a window can have
+FIT_ROWS = (H - tw.TOP - tw.STRIP - 2 * tw.B - tw.T - 32) // 16     # the most rows a window can have
 SPRITES = {1: "cross", 2: "torus", 7: "terminal", 8: "files", 9: "audio"}
 BUILTINS = [("terminal", "Console", "sys.console"), ("files", "Files", "sys.files")]
 MENU_TITLE = "Applications"
@@ -91,7 +91,7 @@ def menu(apps, wid, scroll=0):
     cols = max(16, 3 + wide + 2 + 1)
     nrows = min(FIT_ROWS, max(3, (len(rows) * ROW_H + 15) // 16 + 1))
     h = 2 * tw.B + tw.T + nrows * 16
-    win = tw.Win(wid, 0, H - tw.TASKBAR_H - h, cols, nrows, MENU_TITLE)
+    win = tw.Win(wid, 0, tw.TOP, cols, nrows, MENU_TITLE)     # just below the top bar, at the left
     win.content = td.picture(d.e, scroll, MENU_TITLE, cols, nrows)[0]
     td.layout(d.e, cols * 8)
     return win, d
@@ -143,7 +143,7 @@ class Rig:
         self.s.point(1000, 600)
 
     def start(self):
-        self.click(tw.TASK_GAP + tw.START_BTN_W // 2, H - tw.TASKBAR_H + tw.TASKBAR_H // 2)
+        self.click(*tw.YESOS_BTN)                                  # the YesOS button of the top bar
 
     def click_entry(self, win, d, action, scroll=0):
         e = entry_for(d, action)
@@ -247,7 +247,7 @@ def boot_apps(tmpdir):
         r.s.clear_terminal()
 
         # The menu from the Start button.
-        r.screen([r.con], 0, "before Start: the console and the task bar with Start")
+        r.screen([r.con], 0, "before Start: the console, the top bar with its YesOS button, the dock")
         r.start()
         w = windows(vm)
         mid = max(w)
@@ -456,7 +456,7 @@ def boot_many(tmpdir):
         r.start()
         mid = max(windows(vm))
         mw, md = menu(apps, mid)
-        check(mw.rows == FIT_ROWS, f"the menu is cut to the space above the task bar ({mw.rows} rows)")
+        check(mw.rows == FIT_ROWS, f"the menu is cut to the work area ({mw.rows} rows)")
         r.screen([r.con, mw], mid, "the menu of 34 rows, cut to the screen: Console, Files and 32 apps from the top")
         r.s.point(mw.x + 100, mw.y + 100)
         scroll = td.layout(md.e, mw.cols * 8) - (mw.rows - 1) * 16

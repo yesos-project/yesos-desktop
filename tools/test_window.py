@@ -10,7 +10,7 @@ console is visible, at most 8 windows. Every screenshot is compared pixel for pi
 picture computed here: the wallpaper, then each window's shadow, its frame with rounded corners
 (coverage and shadow derived from the rules below, with test_surface_host's models), title bar,
 title and round buttons, the console text (replayed from the serial stream by
-test_input.Terminal), the task bar, the pointer on top. Also: a press outside the title bar does
+test_input.Terminal), the panels (top bar and dock, test_dock.py), the pointer on top. Also: a press outside the title bar does
 not drag, the window stays whole on the screen with its shadow cut at the edge (Review Focus 1),
 a front window's shadow on the back one is put back exactly after moving and closing (2), the
 minimum size keeps the title clear of the buttons (3), `desktop off`/`on`, and a mode change.
@@ -51,16 +51,20 @@ MIN_RGB, MAX_RGB, CLOSE_RGB, GLYPH_RGB = EMERALD, AMBER, RUBY, BG
 GRIP_INSET = 2                                  # the grip's diagonals, drawn 2 pixels in from the contents' corner
 PAPER = CARD
 FIT_MARGIN = 32                                 # desktop.c fit(): the text area leaves 16 pixels round the window
-TASKBAR_H, TASK_BTN_W, TASK_BTN_H, TASK_GAP = 24, 150, 20, 4
-TASKBAR_BG, TASK_BG, TASK_ON_BG, TASK_MIN_BG = BG, RAISED, RAISED, BG
-TASK_TEXT, TASK_ON_TEXT, TASK_MIN_TEXT = TEXT, ACCENT, TEXT
-START_BTN_W, START_LINE, START_TEXT = 64, ACCENT, ACCENT
-TASK_X0 = TASK_GAP + START_BTN_W + TASK_GAP     # the window buttons start after the Start button
+# The shell (include/shellbar.h): the top bar's strip at the top (no window goes there) and the dock's at
+# the bottom (maximise and new windows' sizes keep out of it; a window may be moved under the dock).
+TOP, STRIP = 28, 56                             # TOPBAR_H, DOCK_STRIP
+TB_ALPHA, TB_PADX, TB_PADY_L, TB_PADY_R, TB_LINE = 200, 8, 4, 5, RAISED
+TITLE_CHARS, BADGES = 36, (12, 16, 13)          # the title VAL and the badges (uptime, RAM, audio), in characters
+DOCK_ICON, DOCK_PADX, DOCK_PADY, DOCK_H, DOCK_ALPHA, DOCK_MARGIN = 32, 8, 6, 48, 200, 64
+DOT_R, DOT_DY, SEP_H = 2, 5, 24
+YESOS_BTN = (TB_PADX + 28, TB_PADY_L + 10)      # the middle of the YesOS button (56 x 20 at 8,4)
 COLS = 100
-# The console's rows: 40 wanted, as many as fit above the task bar with the margin (desktop.c fit).
-ROWS = min(40, (H - TASKBAR_H - 2 * B - T - FIT_MARGIN) // 16)
-# The console window is placed at 40,40 and clamped above the task bar (desktop.c clamp).
-CON_X, CON_Y = 40, min(40, H - TASKBAR_H - (2 * B + T + ROWS * 16))
+# The console's rows: 40 wanted, as many as fit in the work area with the margin (desktop.c fit).
+ROWS = min(40, (H - TOP - STRIP - 2 * B - T - FIT_MARGIN) // 16)
+# The console window is placed at 40,40 and clamped: whole on the screen, below the top bar (desktop.c clamp).
+CON_X, CON_Y = 40, max(TOP, min(40, H - (2 * B + T + ROWS * 16)))
+Y3 = TOP + 3                                    # stage 1 drags the console to 3,Y3: just below the top bar
 TITLE = "YesOS Console"
 
 
@@ -180,9 +184,9 @@ def buttons(win):
     return out
 
 
-def max_dims():
-    """desktop.c max_size: the frame fills the width and the screen above the task bar, in whole characters."""
-    return (W - 2 * B) // 8, (H - TASKBAR_H - 2 * B - T) // 16
+def max_dims(w=W, h=H):
+    """desktop.c max_size: the frame fills the width and the work area's height, in whole characters."""
+    return (w - 2 * B) // 8, (h - TOP - STRIP - 2 * B - T) // 16
 
 
 def title_chars(win):
@@ -278,35 +282,97 @@ def wallpaper(w, h):
     return _wall_cache[(w, h)].copy()
 
 
-def task_btn_w(screen_w, n):
-    """desktop.c task_btn_w: the width of a window button when n windows are open."""
-    return min(TASK_BTN_W, (screen_w - START_BTN_W - 2 * TASK_GAP) // n - TASK_GAP) if n else TASK_BTN_W
+def tb_right_w():
+    """The right-hand panel of the top bar: the badges (each (chars + 2) cells, 8 between) and the padding."""
+    return 2 * TB_PADX + sum((c + 2) * 8 for c in BADGES) + 8 * (len(BADGES) - 1)
 
 
-def taskbar(img, wins, focus):
-    """desktop.c draw_taskbar: Start outlined at the left, then a button per window in id order."""
-    h, w = img.shape[:2]
-    uh = h - TASKBAR_H
-    img[uh:h, :] = ti.rgb(TASKBAR_BG)
-    shown = [x for x in wins if not getattr(x, "minimized", False)]
-    front = shown[-1] if shown else None
-    order = sorted(wins, key=lambda x: x.id)
-    bw = task_btn_w(w, len(order))
-    by = uh + (TASKBAR_H - TASK_BTN_H) // 2
-    sx = TASK_GAP                                   # Start: a one-pixel outline, its label centred
-    img[by, sx:sx + START_BTN_W] = ti.rgb(START_LINE)
-    img[by + TASK_BTN_H - 1, sx:sx + START_BTN_W] = ti.rgb(START_LINE)
-    img[by:by + TASK_BTN_H, sx] = ti.rgb(START_LINE)
-    img[by:by + TASK_BTN_H, sx + START_BTN_W - 1] = ti.rgb(START_LINE)
-    for i, ch in enumerate("Start"):
-        put_glyph(img, sx + (START_BTN_W - 40) // 2 + 8 * i, by + 2, ord(ch), START_TEXT)
-    for k, win in enumerate(order):
-        bx = TASK_X0 + k * (bw + TASK_GAP)
-        mini = getattr(win, "minimized", False)
-        on = not mini and win is front and win.id == focus
-        img[by:by + TASK_BTN_H, bx:bx + bw] = ti.rgb(TASK_MIN_BG if mini else TASK_ON_BG if on else TASK_BG)
-        for i, ch in enumerate(win.title[:(bw - 8) // 8]):
-            put_glyph(img, bx + 4 + 8 * i, by + 2, ord(ch), TASK_MIN_TEXT if mini else TASK_ON_TEXT if on else TASK_TEXT)
+def pill(surf, x, y, w):
+    """dd_paint.c pill: lines along the top and bottom between the ends, the ends one-pixel circles of
+    radius 8 cut to their outer halves (17 rows high)."""
+    r = 8
+    fill(surf, x + r, y, w - 2 * r, 1, BORDER)
+    fill(surf, x + r, y + 2 * r, w - 2 * r, 1, BORDER)
+    left, right = surf[y:y + 2 * r + 1, x:x + r], surf[y:y + 2 * r + 1, x + w - r:x + w]
+    tsh.m_ring(left.shape[1], left.shape[0], left, r, r, r, BORDER, 255)
+    tsh.m_ring(right.shape[1], right.shape[0], right, -1, r, r, BORDER, 255)
+
+
+def tb_ground(wall, x, y, w, h, alpha):
+    """A panel's ground: the wallpaper under it with THEME_CARD blended once."""
+    return tsh.blend(wall[y:y + h, x:x + w].copy(), CARD, alpha)
+
+
+def topbar(surf, wall, w, title, probe):
+    """src/topbar.c: the left panel (the YesOS button, the focused window's title) and the right one (the
+    badges, the probe's texts centred in their pills), a line of TB_LINE along the bottom of both."""
+    rw = tb_right_w()
+    left = tb_ground(wall, 0, 0, w - rw, TOP, TB_ALPHA)
+    bx, by = TB_PADX, TB_PADY_L                     # BT: (5 + 2) cells x 20, bevelled
+    fill(left, bx, by, 56, 20, RAISED)
+    fill(left, bx, by, 56, 1, BORDER)
+    fill(left, bx, by, 1, 20, BORDER)
+    fill(left, bx, by + 19, 56, 1, BG)
+    fill(left, bx + 55, by, 1, 20, BG)
+    for i, ch in enumerate("YesOS"):
+        put_glyph_p(left, bx + 8 + 8 * i, by + 2, ord(ch), TEXT)
+    for i, ch in enumerate(title[:TITLE_CHARS]):
+        put_glyph_p(left, bx + 56 + 8 + 8 * i, by, ord(ch), TEXT)
+    left[TOP - 1, :] = TB_LINE
+    right = tb_ground(wall, w - rw, 0, rw, TOP, TB_ALPHA)
+    x = TB_PADX
+    for k, chars in enumerate(BADGES):
+        bw = (chars + 2) * 8
+        pill(right, x, TB_PADY_R, bw)
+        v = (probe.vals[k + 1] if probe else "")[:chars]
+        for i, ch in enumerate(v):
+            put_glyph_p(right, x + 8 + (chars - len(v)) * 4 + 8 * i, TB_PADY_R, ord(ch), TEXT)
+        x += bw + 8
+    right[TOP - 1, :] = TB_LINE
+    surf[0:TOP, 0:w - rw] = left
+    surf[0:TOP, w - rw:w] = right
+
+
+def dock_xs(n, sep):
+    """The icons' x in the dock's document: 40 apart (32 and the layout's gap), 8 more from the first
+    generic icon on (the one-space text before it)."""
+    return [40 * k + (8 if sep >= 0 and k >= sep else 0) for k in range(n)]
+
+
+def dock(surf, wall, w, h, probe):
+    """src/dock.c: the icons the probe lists, centred at the bottom, a dot under the running ones, the
+    separator before the first generic one, on the ground; the corners cut by the frame's corner masks."""
+    import test_doldoc as td
+    if not probe or not probe.ndock:
+        return
+    xs = dock_xs(probe.ndock, probe.sep)
+    dw = xs[-1] + DOCK_ICON + 2 * DOCK_PADX
+    X, Y = (w - dw) // 2, h - STRIP
+    content = unpack(tb_ground(wall, X, Y, dw, DOCK_H, DOCK_ALPHA))
+    for k, x in enumerate(xs):
+        td.sprite(content, probe.sprite[k], DOCK_PADX + x, DOCK_PADY, DOCK_ICON, DOCK_ICON, TEXT)
+    c = pack(content)
+    for k, x in enumerate(xs):
+        if probe.run[k]:
+            tsh.m_circle(dw, DOCK_H, c, DOCK_PADX + x + DOCK_ICON // 2, DOCK_PADY + DOCK_ICON - 1 + DOT_DY, DOT_R, ACCENT)
+        if k == probe.sep:
+            fill(c, DOCK_PADX + x - 8, DOCK_PADY + (DOCK_ICON - SEP_H) // 2, 1, SEP_H, BORDER)
+    surf[Y:Y + DOCK_H, X:X + dw] = tsh.blend(surf[Y:Y + DOCK_H, X:X + dw], c, coverage(dw, DOCK_H))
+
+
+def dock_icon(k, probe, w=W, h=H):
+    """The middle of the dock's icon k on the screen."""
+    xs = dock_xs(probe.ndock, probe.sep)
+    dw = xs[-1] + DOCK_ICON + 2 * DOCK_PADX
+    return (w - dw) // 2 + DOCK_PADX + xs[k] + DOCK_ICON // 2, h - STRIP + DOCK_PADY + DOCK_ICON // 2
+
+
+def panels(surf, w, h, wins, focus):
+    """The panels above the windows, from ti.PROBE (what the kernel painted, read at the screendump)."""
+    wall = pack(wallpaper(w, h))
+    f = [x for x in wins if x.id == focus]
+    topbar(surf, wall, w, f[0].title if f else "", ti.PROBE)
+    dock(surf, wall, w, h, ti.PROBE)
 
 
 def check(cond, label):
@@ -416,8 +482,8 @@ def compose(w, h, wins, focus, ptr):
     for win in wins:
         if not win.minimized:
             draw_window(surf, win, focus)
+    panels(surf, w, h, wins, focus)
     img = unpack(surf)
-    taskbar(img, wins, focus)
     ti.draw_arrow(img, *ptr)
     return img
 
@@ -481,7 +547,7 @@ def stage2(tmpdir):
         check([(e[0], e[8], e[9]) for e in lst] == [("2", ", focused", ", top"), ("1", "", ""), ("0", "", "")],
               f"window list: 2 (focused, top), 1, 0 ({[e[0] for e in lst]})")
 
-        s.point(60, 650)                                    # the console, where nothing covers it
+        s.point(60, 600)                                    # the console, where nothing covers it
         vm.button("left", True)
         vm.button("left", False)
         time.sleep(0.3)
@@ -539,7 +605,9 @@ def stage2(tmpdir):
               f"the front window ({fx},{fy}) overlaps the back one ({back.x},{back.y}) with room for its shadow")
         with_shadow = compose(W, H, [con, back, front], front.id, (0, 0))
         without = compose(W, H, [con, back], front.id, (0, 0))
-        ys, xs = np.nonzero(np.any(with_shadow[:H - TASKBAR_H] != without[:H - TASKBAR_H], axis=2))   # the task bar differs
+        diff = np.any(with_shadow != without, axis=2)
+        diff[:TOP], diff[H - STRIP:] = False, False         # the panels' strips
+        ys, xs = np.nonzero(diff)
         outside = [(x, y) for x, y in zip(xs, ys) if not (fx <= x < fx + front.w and fy <= y < fy + front.h)]
         check(len(outside) > 0 and all(fx - S < x < fx + front.w + S and fy - S < y < fy + front.h + S for x, y in outside) and
               any(back.y + B + T <= y < back.y + back.h - B and back.x + B <= x < back.x + back.w - B for x, y in outside),
@@ -555,22 +623,22 @@ def stage2(tmpdir):
             vm.button("left", False)
             time.sleep(0.4)
 
-        def big(x=0, y=0):
+        def big(x=0, y=TOP):
             return Win(fid, x, y, MC, MR, "Front")
 
         def where(wid):
             return {int(e[0]): (int(e[2]), int(e[3]), int(e[6]), int(e[7])) for e in listing(vm)}.get(wid)
 
-        check(MC == 159 and MR == 41, f"model: maximised is {MC}x{MR} characters (frame {2 * B + MC * 8}x{2 * B + T + MR * 16})")
+        check(MC == 159 and MR == 38, f"model: maximised is {MC}x{MR} characters (frame {2 * B + MC * 8}x{2 * B + T + MR * 16})")
         press(*max_box(front))                              # by button
-        screen([con, back, big()], fid, "maximise button: fills the screen above the task bar from 0,0, shadow and corners")
-        check(where(fid) == (0, 0, MC, MR) and "maximized" in flags(vm)[fid],
-              f"maximised: at 0,0, {MC}x{MR}, listed as maximized ({where(fid)})")
+        screen([con, back, big()], fid, "maximise button: fills the work area (below the top bar, above the dock's strip), shadow and corners")
+        check(where(fid) == (0, TOP, MC, MR) and "maximized" in flags(vm)[fid],
+              f"maximised: at 0,{TOP}, {MC}x{MR}, listed as maximized ({where(fid)})")
         press(*max_box(big()))                              # again: back
         screen([con, back, front], fid, "second press: position and size restored, the back window's contents exact")
         check(where(fid) == (fx, fy, 30, 6) and "maximized" not in flags(vm)[fid], f"restored: at {fx},{fy}, 30x6 ({where(fid)})")
         m = vm.send(f"window maximize {fid}", 1.5)
-        check(f"[WINDOW] {fid} maximized, {MC}x{MR} characters at 0,0" in vm.since(m), "window maximize: reports 159x41 at 0,0")
+        check(f"[WINDOW] {fid} maximized, {MC}x{MR} characters at 0,{TOP}" in vm.since(m), f"window maximize: reports {MC}x{MR} at 0,{TOP}")
         screen([con, back, big()], fid, "window maximize: the same as the button")
         m = vm.send(f"window maximize {fid}", 1.5)
         check(f"[WINDOW] {fid} restored to 30x6 characters at {fx},{fy}" in vm.since(m), "window maximize again: restored")
@@ -579,14 +647,14 @@ def stage2(tmpdir):
         # a press on the title bar that goes nowhere (left and up from 0,0) is not a move: it stays maximised,
         # and the next press of the button still brings back the old place and size
         vm.send(f"window maximize {fid}", 1.5)
-        s.drag(300, 10, 250, 5)
-        check(where(fid) == (0, 0, MC, MR) and "maximized" in flags(vm)[fid],
-              f"dragged left and up from 0,0: nowhere to go, so still maximized ({where(fid)})")
-        s.point(300, 10)                                    # a press and release with no motion at all
+        s.drag(300, TOP + 10, 250, TOP + 5)
+        check(where(fid) == (0, TOP, MC, MR) and "maximized" in flags(vm)[fid],
+              f"dragged left and up from 0,{TOP}: nowhere to go, so still maximized ({where(fid)})")
+        s.point(300, TOP + 10)                              # a press and release with no motion at all
         vm.button("left", True)
         vm.button("left", False)
         time.sleep(0.3)
-        check(where(fid) == (0, 0, MC, MR) and "maximized" in flags(vm)[fid],
+        check(where(fid) == (0, TOP, MC, MR) and "maximized" in flags(vm)[fid],
               f"a title-bar press without motion: still maximized ({where(fid)})")
         press(*max_box(big()))
         check(where(fid) == (fx, fy, 30, 6) and "maximized" not in flags(vm)[fid],
@@ -595,25 +663,25 @@ def stage2(tmpdir):
 
         # the grip of a maximised window starts from its true size: one pixel of motion keeps 159x41
         vm.send(f"window maximize {fid}", 1.5)
-        gx, gy = big().w - B - GRIP_INSET - 1, big().h - B - GRIP_INSET - 1
+        gx, gy = big().w - B - GRIP_INSET - 1, TOP + big().h - B - GRIP_INSET - 1
         s.drag(gx, gy, gx - 1, gy, steps=1)
-        check(where(fid) == (0, 0, MC, MR) and "maximized" in flags(vm)[fid],
+        check(where(fid) == (0, TOP, MC, MR) and "maximized" in flags(vm)[fid],
               f"grip moved one pixel: still {MC}x{MR} and maximized ({where(fid)})")
         vm.send(f"window size {fid} {MC} {MR}", 1.5)
-        check(where(fid) == (0, 0, MC, MR) and "maximized" in flags(vm)[fid],
+        check(where(fid) == (0, TOP, MC, MR) and "maximized" in flags(vm)[fid],
               f"window size {MC} {MR} on a maximised window: unchanged ({where(fid)})")
         press(*max_box(big()))
         check(where(fid) == (fx, fy, 30, 6), f"and the button still restores the old size ({where(fid)})")
 
         # dragged: not maximised any more, the size kept
         vm.send(f"window maximize {fid}", 1.5)
-        s.drag(300, 10, 400, 60)
-        dx, dy = min(100, W - big().w), min(50, H - TASKBAR_H - big().h)
+        s.drag(300, TOP + 10, 400, TOP + 60)
+        dx, dy = min(100, W - big().w), TOP + min(50, H - TOP - big().h)
         screen([con, back, big(dx, dy)], fid, f"dragged by its title bar: moved to {dx},{dy}, the size kept")
         check(where(fid) == (dx, dy, MC, MR) and "maximized" not in flags(vm)[fid],
               f"dragged: no longer maximized, still {MC}x{MR} at {dx},{dy} ({where(fid)})")
         press(*max_box(big(dx, dy)))                        # maximise again from this place...
-        check(where(fid) == (0, 0, MC, MR) and "maximized" in flags(vm)[fid], "maximised again after the drag")
+        check(where(fid) == (0, TOP, MC, MR) and "maximized" in flags(vm)[fid], "maximised again after the drag")
         press(*max_box(big()))                              # ...and back to where the drag left it
         screen([con, back, big(dx, dy)], fid, "restored to where the drag left it")
         vm.send(f"window size {fid} 30 6", 1.5)
@@ -624,10 +692,10 @@ def stage2(tmpdir):
         # `window move` and `window size` also end it
         vm.send(f"window maximize {fid}", 1.5)
         vm.send(f"window move {fid} 5 5", 1.5)
-        check(where(fid) == (5, 5, MC, MR) and "maximized" not in flags(vm)[fid], f"window move clears maximized, size kept ({where(fid)})")
+        check(where(fid) == (5, TOP, MC, MR) and "maximized" not in flags(vm)[fid], f"window move clears maximized, size kept ({where(fid)})")
         vm.send(f"window maximize {fid}", 1.5)
         vm.send(f"window size {fid} 30 6", 1.5)
-        check(where(fid) == (0, 0, 30, 6) and "maximized" not in flags(vm)[fid], f"window size clears maximized ({where(fid)})")
+        check(where(fid) == (0, TOP, 30, 6) and "maximized" not in flags(vm)[fid], f"window size clears maximized ({where(fid)})")
         vm.send(f"window move {fid} {fx} {fy}", 1.5)
         screen([con, back, front], fid, "back to 30x6 at its first place again")
 
@@ -640,14 +708,14 @@ def stage2(tmpdir):
         check("minimized" in flags(vm)[fid] and "maximized" in flags(vm)[fid], "minimised: still maximized")
         vm.send(f"window restore {fid}", 1.5)
         screen([con, back, big()], fid, "restored from minimised: maximised as it was")
-        check("maximized" in flags(vm)[fid] and where(fid) == (0, 0, MC, MR), "restored: maximized, 0,0")
+        check("maximized" in flags(vm)[fid] and where(fid) == (0, TOP, MC, MR), f"restored: maximized, 0,{TOP}")
         press(*max_box(big()))
         screen([con, back, front], fid, "pressed once more: the place and size from before")
 
         # closing a maximised window puts every pixel back
         tmp = opened(vm.send("window new 30 6 Temp", 1.5), "Temp", 30, 6)
         vm.send(f"window maximize {tmp.id}", 1.5)
-        tm = Win(tmp.id, 0, 0, MC, MR, "Temp")
+        tm = Win(tmp.id, 0, TOP, MC, MR, "Temp")
         screen([con, back, front, tm], tmp.id, "a second window maximised over the others")
         vm.send(f"window close {tmp.id}", 1.5)
         screen([con, back, front], fid, "the maximised window closed: the others and the wallpaper exact")
@@ -716,12 +784,12 @@ def stage2(tmpdir):
         check(all("maximized" in flg[wn.id] for wn in wins8) and "maximized" in flg[0],
               f"all 8 windows maximised ({sorted(flg)})")
         got8 = {int(e[0]): (int(e[2]), int(e[3]), int(e[6]), int(e[7])) for e in listing(vm)}
-        check(len(got8) == 8 and all(v == (0, 0, MC, MR) for v in got8.values()), f"all 8 are {MC}x{MR} characters at 0,0 ({got8})")
-        mx_ = [Win(wn.id, 0, 0, MC, MR, wn.title) for wn in wins8]
+        check(len(got8) == 8 and all(v == (0, TOP, MC, MR) for v in got8.values()), f"all 8 are {MC}x{MR} characters at 0,{TOP} ({got8})")
+        mx_ = [Win(wn.id, 0, TOP, MC, MR, wn.title) for wn in wins8]
         foc = lambda: next(int(e[0]) for e in listing(vm) if e[8])
-        cm = Win(0, 0, 0, MC, MR, TITLE, closable=False)    # the console maximised too (covered, so its text does not show)
+        cm = Win(0, 0, TOP, MC, MR, TITLE, closable=False)    # the console maximised too (covered, so its text does not show)
         compare(vm.screendump(shot), compose(W, H, [cm] + mx_, foc(), s.ptr),
-                "8 windows maximised: the top one fills the screen above the task bar")
+                "8 windows maximised: the top one fills the work area, the panels over it")
         m = vm.send("window new 10 3 one too many", 1.5)
         check("cannot open another window (at most 8" in vm.since(m), "a ninth is refused with 8 maximised")
         need = 8 * (MC * 8) * (MR * 16) * 4                 # the 8 contents surfaces
@@ -756,20 +824,20 @@ def stage2(tmpdir):
         vm.send(f"window maximize {lw.id}", 1.5)
         vm.send("desktop off", 1.5)
         vm.send("desktop on", 2)
-        mf = Win(lw.id, 0, 0, MC, MR, "Last")
+        mf = Win(lw.id, 0, TOP, MC, MR, "Last")
         want = compose(W, H, [con, mf], lw.id, s.ptr)
         got = vm.screendump(shot)
-        compare(got[B:mf.h - R, R:mf.w - R], want[B:mf.h - R, R:mf.w - R],
+        compare(got[TOP + B:TOP + mf.h - R, R:mf.w - R], want[TOP + B:TOP + mf.h - R, R:mf.w - R],
                 "desktop off then on: the maximised window as it was (compared where only it shows)")
-        check(where(lw.id) == (0, 0, MC, MR) and "maximized" in flags(vm)[lw.id], f"desktop off, on: still maximized ({where(lw.id)})")
+        check(where(lw.id) == (0, TOP, MC, MR) and "maximized" in flags(vm)[lw.id], f"desktop off, on: still maximized ({where(lw.id)})")
         press(*max_box(mf))
         check(where(lw.id) == (lx, ly, 30, 6) and "maximized" not in flags(vm)[lw.id], f"and one press restores it ({where(lw.id)})")
         vm.send(f"window close {lw.id}", 1)
         vm.send("window maximize 0", 2)
-        check(where(0) == (0, 0, MC, MR) and "maximized" in flags(vm)[0], f"the console maximised ({where(0)})")
+        check(where(0) == (0, TOP, MC, MR) and "maximized" in flags(vm)[0], f"the console maximised ({where(0)})")
         vm.send("desktop off", 1.5)
         vm.send("desktop on", 2)
-        check(where(0) == (0, 0, MC, MR) and "maximized" in flags(vm)[0], f"desktop off, on: the console still maximised ({where(0)})")
+        check(where(0) == (0, TOP, MC, MR) and "maximized" in flags(vm)[0], f"desktop off, on: the console still maximised ({where(0)})")
         vm.send("window maximize 0", 2)
         check(where(0) == (CON_X, CON_Y, COLS, ROWS) and "maximized" not in flags(vm)[0],
               f"the console restored to {CON_X},{CON_Y}, {COLS}x{ROWS} ({where(0)})")
@@ -819,7 +887,7 @@ def stage3(tmpdir):
         vm.send("display mode 1280 720", 3)
         m = vm.send(f"window maximize {wid}", 2)
         MC, MR = max_dims()
-        check(f"[WINDOW] {wid} maximized, {MC}x{MR} characters at 0,0" in vm.since(m), "with memory again the same command maximises")
+        check(f"[WINDOW] {wid} maximized, {MC}x{MR} characters at 0,{TOP}" in vm.since(m), "with memory again the same command maximises")
         check("FATAL" not in vm.output() and "RISC-V EXCEPTION" not in vm.output(), "stage 3: no kernel faults")
     finally:
         vm.stop()
@@ -853,7 +921,7 @@ def main():
                 "desktop, window frame, title and console")
 
         # drag by the title bar: +150, -20
-        NX, NY = CON_X + 150, CON_Y - 20
+        NX, NY = CON_X + 150, max(TOP, CON_Y - 20)              # never above the top bar
         s.drag(300, CON_Y + 10, 450, CON_Y - 10)
         st = status(vm)
         check(st is not None and st[:2] == (NX, NY) and st[7] == 1,
@@ -872,26 +940,26 @@ def main():
         # dragged far right and down: stops with the window whole on the screen
         s.drag(NX + 70, NY + 10, W - 1, H - 1)
         st = status(vm)
-        check(st is not None and st[:2] == (W - ww, H - TASKBAR_H - wh),
-              f"clamped at {W - ww},{H - TASKBAR_H - wh}, above the task bar ({st})")
+        check(st is not None and st[:2] == (W - ww, H - wh),
+              f"clamped at {W - ww},{H - wh}, whole on the screen (it may go under the dock) ({st})")
 
         # moved from the console, then typed into at the new place
         m = vm.send("desktop move 0 0", 1.5)
-        check("window at 0,0" in vm.since(m), "desktop move 0 0")
+        check(f"window at 0,{TOP}" in vm.since(m), f"desktop move 0 0: at 0,{TOP}, below the top bar")
         s.clear_terminal()
         ti.type_us(vm, "qq after the move")
         time.sleep(1)
-        compare(vm.screendump(shot), desktop(W, H, 0, 0, COLS, ROWS, s.client(), s.ptr),
-                "moved to 0,0: frame, text typed there, pointer")
+        compare(vm.screendump(shot), desktop(W, H, 0, TOP, COLS, ROWS, s.client(), s.ptr),
+                f"moved to 0,{TOP}: frame, text typed there, pointer")
         vm.tap("ret")
         time.sleep(1)
 
         # a small drag in steps of a few pixels (overlapping copies)
-        s.drag(100, 10, 103, 13, steps=3)
+        s.drag(100, TOP + 10, 103, TOP + 13, steps=3)
         st = status(vm)
-        check(st is not None and st[:2] == (3, 3), f"small overlapping moves: at 3,3 ({st})")
+        check(st is not None and st[:2] == (3, Y3), f"small overlapping moves: at 3,{Y3} ({st})")
         s.clear_terminal()
-        compare(vm.screendump(shot), desktop(W, H, 3, 3, COLS, ROWS, s.client(), s.ptr),
+        compare(vm.screendump(shot), desktop(W, H, 3, Y3, COLS, ROWS, s.client(), s.ptr),
                 "after small overlapping moves")
 
         # desktop bench: 16 compositions and 16 scrolls by 0 lines leave the
@@ -902,7 +970,7 @@ def main():
         check("desktop bench: compose" in out and "desktop bench: scroll" in out, "desktop bench reports both measures")
         idle = re.search(r"desktop bench: idle poll of the open documents: \d+ instructions per pass \(\d+ per second at 10 passes per second\), 0 element repaints and 0 pixels composed in 16 passes", out)
         check(idle is not None, "desktop bench reports an idle poll: nothing repainted or composed in 16 passes")
-        compare(vm.screendump(shot), desktop(W, H, 3, 3, COLS, ROWS, s.client(), s.ptr),
+        compare(vm.screendump(shot), desktop(W, H, 3, Y3, COLS, ROWS, s.client(), s.ptr),
                 "after desktop bench: the same screen plus its output")
         # Task 7: the drag step line. The console at 3,3 moves 16 pixels right: the pixels composed are the old
         # and the new rectangle, each grown by the shadow and cut to the screen, and no more
@@ -912,35 +980,35 @@ def main():
         def grown(x, y):
             return (min(x + ww + S, W) - max(x - S, 0)) * (min(y + wh + S, H) - max(y - S, 0))
         if drag:
-            bound = grown(3, 3) + grown(19, 3)
+            bound = grown(3, Y3) + grown(19, Y3)
             least = 2 * (ww * wh - 2 * R * R)               # surely composed: both windows' own pixels (corners spared)
             check(least <= int(drag.group(2)) <= bound,
                   f"drag step composes {drag.group(2)} pixels, within [{least}, {bound}] (both rectangles grown by {S}); the screen is {W * H}")
         st = status(vm)
-        check(st is not None and st[:2] == (3, 3) and st[6] == moves0, f"the bench put the window back and counted no moves ({st})")
+        check(st is not None and st[:2] == (3, Y3) and st[6] == moves0, f"the bench put the window back and counted no moves ({st})")
 
-        # the console minimised from its task bar button: the whole wallpaper shows, centre rings and watermark
+        # the console minimised: the whole wallpaper shows, centre rings and watermark; its dock icon restores it
         def press_btn(x, y):
             s.point(x, y)
             vm.button("left", True)
             vm.button("left", False)
             time.sleep(0.5)
             s.point(900, 650)
-        press_btn(TASK_X0 + 10, H - 12)
-        con = Win(0, 3, 3, COLS, ROWS, TITLE, closable=False)
+        vm.send("window min 0", 1.5)
+        con = Win(0, 3, Y3, COLS, ROWS, TITLE, closable=False)
         con.minimized = True
-        compare(vm.screendump(shot), compose(W, H, [con], 0, s.ptr), "console minimised: the wallpaper whole")
-        press_btn(TASK_X0 + 10, H - 12)
+        compare(vm.screendump(shot), compose(W, H, [con], 0, s.ptr), "console minimised: the wallpaper whole, the panels")
+        press_btn(*dock_icon(0, ti.PROBE))
         st = status(vm)
-        check(st is not None and st[:2] == (3, 3), f"console restored from its button ({st})")
+        check(st is not None and st[:2] == (3, Y3) and ", minimized" not in flags(vm)[0], f"console restored from its dock icon ({st})")
 
         # Review Focus 1: dragged past each edge and corner, the window stops whole on the screen and its
         # shadow and corners are cut at the screen's edge (the framebuffer's bounds: test_frame_host.py)
-        mx, my = W - ww, H - TASKBAR_H - wh                 # the farthest the window can go
-        wx, wy = 3, 3
-        for label, (px, py), (ex, ey) in (("left edge", (0, None), (0, None)), ("top edge", (None, 0), (None, 0)),
+        mx, my = W - ww, H - wh                             # the farthest the window can go
+        wx, wy = 3, Y3
+        for label, (px, py), (ex, ey) in (("left edge", (0, None), (0, None)), ("top edge", (None, 0), (None, TOP)),
                                           ("right edge", (W - 1, None), (mx, None)), ("bottom edge", (None, H - 1), (None, my)),
-                                          ("top-left corner", (0, 0), (0, 0)), ("top-right corner", (W - 1, 0), (mx, 0)),
+                                          ("top-left corner", (0, 0), (0, TOP)), ("top-right corner", (W - 1, 0), (mx, TOP)),
                                           ("bottom-right corner", (W - 1, H - 1), (mx, my)), ("bottom-left corner", (0, H - 1), (0, my))):
             gx, gy = wx + 200, wy + B + 10                  # a point of the title bar, clear of the buttons
             s.drag(gx, gy, gx if px is None else px, gy if py is None else py, steps=4)
@@ -951,8 +1019,8 @@ def main():
             s.clear_terminal()
             compare(vm.screendump(shot), desktop(W, H, wx, wy, COLS, ROWS, s.client(), s.ptr),
                     f"past the {label}: frame, corners and shadow cut at the screen's edge")
-        m = vm.send("desktop move 3 3", 1.5)
-        check("window at 3,3" in vm.since(m), "desktop move 3 3")
+        m = vm.send(f"desktop move 3 {Y3}", 1.5)
+        check(f"window at 3,{Y3}" in vm.since(m), f"desktop move 3 {Y3}")
 
         # off: the console takes the whole screen; on: the window again
         m = vm.send("desktop off", 1.5)
@@ -960,7 +1028,7 @@ def main():
         check(f"on, {W // 8}x{H // 16} characters at 0,0" in vm.since(m), "desktop off: the console takes the whole screen")
         vm.send("desktop on", 1.5)
         st = status(vm)
-        check(st is not None and st[:2] == (3, 3), f"desktop on: the window where it was ({st})")
+        check(st is not None and st[:2] == (3, Y3), f"desktop on: the window where it was ({st})")
 
         # a smaller mode: the console shrinks to fit, the window stays whole
         # a maximised window other than the console follows the mode change: maximised for the new screen
@@ -968,26 +1036,26 @@ def main():
         mid = int(re.search(r"\[WINDOW\] (\d+) \"Mx\"", vm.since(m)).group(1))
         vm.send(f"window maximize {mid}", 1.5)
         vm.send("display mode 800 600", 2)
-        mc8, mr8 = (800 - 2 * B) // 8, (600 - TASKBAR_H - 2 * B - T) // 16
+        mc8, mr8 = max_dims(800, 600)
         e = [x for x in listing(vm) if int(x[0]) == mid]
-        check(len(e) == 1 and (int(e[0][2]), int(e[0][3]), int(e[0][6]), int(e[0][7])) == (0, 0, mc8, mr8) and
+        check(len(e) == 1 and (int(e[0][2]), int(e[0][3]), int(e[0][6]), int(e[0][7])) == (0, TOP, mc8, mr8) and
               "maximized" in flags(vm)[mid],
-              f"800x600: the maximised window is {mc8}x{mr8} at 0,0, still maximized ({e})")
+              f"800x600: the maximised window is {mc8}x{mr8} at 0,{TOP}, still maximized ({e})")
         vm.send(f"window maximize {mid}", 1.5)
         e = [x for x in listing(vm) if int(x[0]) == mid]
         check(len(e) == 1 and (int(e[0][6]), int(e[0][7])) == (30, 6) and "maximized" not in flags(vm)[mid] and
-              int(e[0][2]) + int(e[0][4]) <= 800 and int(e[0][3]) + int(e[0][5]) <= 600 - TASKBAR_H,
+              int(e[0][2]) + int(e[0][4]) <= 800 and int(e[0][3]) + int(e[0][5]) <= 600 and int(e[0][3]) >= TOP,
               f"800x600: restored to 30x6, on the screen ({e})")
         vm.send(f"window close {mid}", 1.5)
         vm.send("display mode 1280 720", 2)
         vm.send("display mode 800 600", 2)
         st = status(vm)
-        cols, rows = (800 - 2 * B - 32) // 8, (600 - TASKBAR_H - 2 * B - T - 32) // 16
-        check(st is not None and st[4:6] == (cols, rows) and st[0] + st[2] <= 800 and st[1] + st[3] <= 600 - TASKBAR_H,
+        cols, rows = (800 - 2 * B - 32) // 8, (600 - TOP - STRIP - 2 * B - T - 32) // 16
+        check(st is not None and st[4:6] == (cols, rows) and st[0] + st[2] <= 800 and st[1] + st[3] <= 600 and st[1] >= TOP,
               f"800x600: console {cols}x{rows}, window on the screen ({st})")
         shot2 = vm.screendump(shot)
-        yb = st[1] + st[3] + S                               # the strip below the window's shadow, above the task bar
-        compare(shot2[yb:600 - TASKBAR_H], wallpaper(800, 600)[yb:600 - TASKBAR_H],
+        yb = st[1] + st[3] + S                               # the strip below the window's shadow, above the dock's
+        compare(shot2[yb:600 - STRIP], wallpaper(800, 600)[yb:600 - STRIP],
                 "800x600: the wallpaper was built again for the new mode (gradient and rings)")
         check("FATAL" not in vm.output() and "RISC-V EXCEPTION" not in vm.output(), "no kernel faults")
     finally:

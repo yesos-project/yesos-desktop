@@ -433,6 +433,7 @@ Window* files_open(const char* path) {
         Free(b);
         return NULL;
     }
+    desktop_set_tag(w, ":files");                           // the dock's Files icon
     w->data = b;
     w->on_key = browser_key;
     w->on_click = browser_click;

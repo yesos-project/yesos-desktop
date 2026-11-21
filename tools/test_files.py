@@ -293,7 +293,7 @@ def main():
         screen([con, br, v2], vid, "End, Up: the last lines")
 
         # a press on the console gives it the keys again
-        s.point(60, 690)
+        s.point(60, 600)
         vm.button("left", True)
         vm.button("left", False)
         time.sleep(0.3)
