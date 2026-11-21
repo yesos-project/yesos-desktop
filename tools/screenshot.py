@@ -87,9 +87,9 @@ def main():
             vm.tap("down")
         vm.tap("ret")
         time.sleep(1)
-        vm.send("window move 0 24 24", 1)
-        vm.send("window move 1 600 64", 1)
-        vm.send("window move 2 404 330", 1)
+        vm.send("window move 0 24 44", 1)
+        vm.send("window move 1 600 72", 1)
+        vm.send("window move 2 404 236", 1)
         vm.send("window front 1", 1)
         vm.send("window front 2", 1)
         # then the console, cleared and used a little

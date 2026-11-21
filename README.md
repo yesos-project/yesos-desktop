@@ -15,7 +15,7 @@ on a kernel whose memory protection is proven at every build.**
 
 <br>
 
-<img src="docs/screenshot.png" width="820" alt="YesOS Desktop in the Obsidian look at 1280x720: the console window with a PCI listing and fsck, a file browser, and a text viewer showing WELCOME.TXT, on a dark wallpaper with rounded, shadowed windows">
+<img src="docs/screenshot.png" width="820" alt="YesOS Desktop in the Obsidian look at 1280x720: the top bar with the YesOS button, the focused window's title and the uptime, RAM and audio badges; the console window with a PCI listing and fsck, a file browser, and a text viewer showing WELCOME.TXT; the dock at the bottom with the terminal, files, About, Counter and Player icons and, after a separator, a generic icon for the viewer">
 
 <sub>The real screen: QEMU's <code>screendump</code> of YesOS Desktop, made by <code>tools/screenshot.py</code>. Nothing is drawn on top.</sub>
 
@@ -35,12 +35,12 @@ own tests.
 
 | What | Source |
 |---|---|
-| **Desktop**: overlapping windows with their own contents off the screen, composed only where something changed; drag, raise, resize, minimise, close; a task bar | `src/desktop.c`, `src/surface.c` |
+| **Desktop**: overlapping windows with their own contents off the screen, composed only where something changed; drag, raise, resize, minimise, close; a **top bar** (the YesOS button, the focused window's title, uptime, RAM and audio badges) and a **dock** (an icon per built-in and per app, a dot for what runs) | `src/desktop.c`, `src/surface.c`, `src/topbar.c`, `src/dock.c` |
 | **File browser** on the RedSea disk: open, play, view; copy, rename, delete, new folder | `src/files.c` |
 | **Text viewer**: UTF-8, tabs, scrolling | `src/files.c` |
 | **Apps in windows**: HolyQ programs run in an isolated PMP cell, each in its own window, with keys and pointer through `input()` | `src/apps.c` |
 | **DolDoc documents** (`.DD`): text with `$$TAG$$` markup (colours, buttons, links, checkboxes, trees, vector sprites, `$$JU,1$$` justified text, error markers) parsed to a bounded list of entries, laid out, painted and shown in a scrollable window; `open:NAME` loads a document of the same folder. **Live elements**: `$$VAL$$`, `$$BAR$$` and `$$LIST$$` bound by name to a service table, polled at 10 Hz only for windows that are on screen, repainting only the element that changed | `src/dd_parse.c`, `src/dd_layout.c`, `src/dd_justify.c`, `src/dd_sprite.c`, `src/dd_paint.c`, `src/dd_window.c`, `src/svc.c` |
-| **Applications and the Start menu**: an app is a folder `/APPS/NAME/` with an `APP.DD` (its first line `$$APP,"Title",sprite$$`); no rebuild. The folders are scanned at boot and each time the **Start** button opens the menu, a DolDoc document made from the scan (Console, Files, then the apps by name, at most 32); a folder that is not an app is skipped with one console line (plain `.HQ` files are not reported). The APP line has one grammar, shared with the document parser (`dd_app_line`). Default apps are written to `/APPS` on the first boot only. Names and titles from the disk cannot inject markup into the menu. An app that needs a cell while the cell is busy is refused: the menu comes back with the reason in its status line | `src/launcher.c`, `src/launcher_apps.c` |
+| **Applications and the Start menu**: an app is a folder `/APPS/NAME/` with an `APP.DD` (its first line `$$APP,"Title",sprite$$`); no rebuild. The folders are scanned at boot and each time the **YesOS** button of the top bar opens the menu, a DolDoc document made from the scan (Console, Files, then the apps by name, at most 32); a folder that is not an app is skipped with one console line (plain `.HQ` files are not reported). The APP line has one grammar, shared with the document parser (`dd_app_line`). Default apps are written to `/APPS` on the first boot only. Names and titles from the disk cannot inject markup into the menu. An app that needs a cell while the cell is busy is refused: the menu comes back with the reason in its status line | `src/launcher.c`, `src/launcher_apps.c` |
 | **Logic in apps**: a document app with a `MAIN.HQ` next to its `APP.DD` runs that program in a PMP cell with no window of its own. `$$BT,"label",n$$` sends the cell the event `0x40000000 \| n` (read with `input()`); the cell's `doc_set(name, value)` sets a value that `$$VAL$$` and `$$BAR$$` of that document show before they look for a service. The cell is hostile: its pointers and strings are checked by the core, a value is plain text (never markup, never an action) and a cell can only ever reach its own document. The seeded **Counter** app is the example | `src/apps.c`, `src/dd_window.c`, `src/launcher.c`, `src/launcher_apps.c` |
 | **Player**: an application with no code of its own, `/APPS/PLAYER/APP.DD`, one document: a `$$LIST$$` of `files.music`, the track and state as `$$VAL$$`, the position as `$$BAR$$` (not clickable), and Play, Pause, Stop, Prev and Next buttons that run `audio.*`. Enter plays the selected row (Play is the first button), Up and Down choose. Closing its window leaves the sound playing; opening it again shows the same track; minimised, nothing is repainted. No file in `src/` names it except its text in the default-apps table | `src/launcher_apps.c` |
 | **HD Audio**: tones, WAV files bit for bit, other rates resampled to the codec's, playback in the background with pause and position. **Audio and files services** for documents: a 64-track play queue (`audio.play`, `.pause`, `.stop`, `.next`, `.prev`; values `audio.title`, `.state`, `.pos`) and `files.music` (the `.WAV` files of `/MUSIC`, sorted); read only | `src/hda.c`, `src/wav.c`, `src/audio_shell.c`, `src/svc_audio.c`, `src/svc_files.c` |
@@ -76,7 +76,7 @@ python3 core/tools/redsea_injector.py yesos_disk.img inject PLAYER.DD APPS/PLAYE
 
 There is deliberately no upgrade path in the system.
 
-Add an application in three lines (no rebuild; it is in the Start menu the next time it opens):
+Add an application in three lines (no rebuild; it is in the start menu and the dock the next time the menu opens):
 
 ```text
 mkdir /APPS/HELLO
@@ -97,9 +97,9 @@ is measured today: see the
   wallpaper (a vertical gradient, three faint rings and the words `YesOS
   Desktop` centred horizontally, 40 pixels below the middle of the screen),
   windows with rounded corners (radius 8), a soft shadow 12 pixels wide, a gradient title bar and three round buttons
-  (minimise, maximise, close), and a restyled task bar. The default screen is
-  1280x720. The **maximise** button (or `window maximize <id>`) fills the screen
-  above the task bar, 159x41 characters at 0,0; a second press puts the window
+  (minimise, maximise, close), a top bar and a dock. The default screen is
+  1280x720. The **maximise** button (or `window maximize <id>`) fills the work
+  area below the top bar, 159x38 characters at 0,28; a second press puts the window
   back where it was. Everything is drawn by integer code in `src/surface.c`
   and `src/frame.c`, and every pixel is checked against a model in the tests.
 - **Overlapping windows**, up to 8. Window 0 holds
@@ -122,15 +122,31 @@ is measured today: see the
   rows that end with the cursor's (and its size across mode changes), the
   browser and the viewer show as many lines as now fit, a plain window
   keeps its text top-left. An app's window keeps the size of its canvas.
-- **Task bar and minimising**: along the bottom of the screen, a button
-  for every window, in the order they were opened, with its title: the
-  focused window's button lit, a minimised window's dimmed. The box left of
-  the close box (a white bar) minimises a window: it is no longer drawn and
-  takes no presses, and the focus goes to the window below. Its button
-  restores it in front; the focused window's own button minimises it;
-  another's brings it to the front. Windows never cover the task bar.
-  At its left a **Start** button opens the applications menu (see below);
-  the window buttons start after it.
+- **The shell: top bar and dock** (`src/topbar.c`, `src/dock.c`, `include/shellbar.h`). Both are
+  *panels*: windows with no frame that are not in the window list, drawn above the windows, on the
+  wallpaper tinted once with the card colour (alpha 200 of 255) and kept in their own surface, so
+  composing them is a copy. Their contents are DolDoc documents, so they use the same live elements as
+  any document: polled at 10 Hz, a changing value repaints only its own box.
+  - The **top bar**, 28 pixels high across the screen: the **YesOS** button (opens and closes the start
+    menu), the focused window's title, then at the right three badges, each a `$$VAL$$` in an outlined
+    pill: `Up 1h 05m` (the uptime in whole minutes), `RAM 6/512 MiB` (the desktop's heap in use, rounded
+    to MiB, over the RAM found at boot) and `Audio stopped` (the audio service's state, or `Audio off`
+    with no HD Audio). A click on the uptime or RAM badge prints the figures on the console and brings
+    it to the front; the audio badge opens or raises the first app with the audio sprite.
+  - The **dock**, centred 8 pixels above the bottom, 48 pixels high with rounded corners: one 32x32
+    icon per entry of the start menu, in its order (Console, Files, then the apps of `/APPS`), and,
+    after a separator, a generic icon for each window that has none (a document opened with `doc
+    open`, a plain `window new`). A dot under an icon marks a running entry, minimised or not. A click
+    opens the app, brings its newest window to the front, or restores it if minimised. The dock is
+    rebuilt when a window opens or closes and each time the launcher scans `/APPS` (at boot and when
+    the menu opens), so a new app shows there with the menu, not before.
+  - **Windows** stay below the top bar and whole on the screen; they may go under the dock (it is
+    narrower than the screen), but fitting and maximising use the area between the two. The box left
+    of the close box (a white bar) **minimises** a window: it is no longer drawn and takes no presses,
+    and the focus goes to the window below; its dock icon restores it.
+  - The **icons** are drawn by integer code in `src/dd_sprite.c` on a 32x32 grid: terminal, files,
+    audio, system, clock, logo and generic (`$$SP$$` and `$$APP$$` ids 7 to 13; the older ids keep
+    their pictures).
 - `desktop off` gives the whole screen to the console; `desktop on` puts
   the windows back. A mode change lays everything out again.
 - Pixel rows are filled and copied with **yesmath**, the core's optional
@@ -188,16 +204,38 @@ is measured today: see the
   (the two rectangles overlap). The test bounds it by those two grown
   rectangles (at most 1 095 881 pixels for the console at 3,3 moved 16 pixels,
   and at least both windows' own pixels): a step that composed the whole screen
-  fails it, but it does not bound the step by the screen. The console is now 100x39 characters
-  (it did not fit above the task bar with 40 rows plus its shadow margin at
-  720 lines). At 1024x768 with 2 windows, before any look change, the whole-screen
+  fails it, but it does not bound the step by the screen. The console was 100x39 characters then
+  (40 rows plus its shadow margin did not fit above the old task bar at 720 lines); it is 100x36 with
+  the top bar and the dock. At 1024x768 with 2 windows, before any look change, the whole-screen
   compose was 476 279 (0.60 per pixel) and the idle poll 2 624 (the run in the
   table above); that is a different screen size and is not used for a ratio.
 
-  **Memory** (QEMU with 512 MiB, 1280x720): eight windows all maximised hold
-  30 509 952 bytes of heap (5 804 368 with the console alone, 5 912 448 with eight
-  small windows, the console among the eight; all three at 1280x720); each maximised window's contents are 159x41 characters, 4
-  bytes a pixel. A ninth window is refused. Playing a track while dragging a
+  **Cost of the shell** (top bar and dock; the same `tools/bench_idle.py` run, 2 windows, the console
+  and the player, stopped, 8 tracks listed, 1280x720):
+
+  | | Before (task bar, commit `a0ede0b`) | After (top bar and dock) |
+  |---|---:|---:|
+  | Compose the whole screen | 2 624 934 (2.84 per pixel) | 2 545 569 (2.76 per pixel) |
+  | Scroll the console's contents | 119 907 (800x624) | 110 683 (800x576) |
+  | One idle poll | 2 624, 0 repaints, 0 pixels | 4 555, 0 repaints, 0 pixels |
+  | One drag step (the console moved 16 pixels) | 4 672 811 instructions, 1 116 752 pixels | 4 534 006 instructions, 1 037 456 pixels |
+
+  The panels are composed as plain copies of their own surfaces (the tinted wallpaper is made once,
+  when they are placed), so the whole screen costs a little less than with the task bar, whose
+  buttons were drawn at every compose; the console is three rows shorter, hence the smaller scroll
+  and drag. The idle poll grows by the four live values of the top bar (title, uptime, RAM, audio),
+  read and compared at every pass; nothing is repainted. When a badge changes, only its pill is
+  repainted: 2 040 pixels for `Audio stopped` (15x8 by 17), checked by `test_dock.py` through
+  `doc status`.
+
+  **Memory** (QEMU with 512 MiB, 1280x720, the top bar and dock included): eight windows all
+  maximised hold 29 066 720 bytes of heap (6 050 720 with the console alone, 6 269 408 with eight
+  small windows, the console among the eight); each maximised window's contents are 159x38
+  characters, 4 bytes a pixel. With the task bar it was 30 509 952 (159x41 characters), 5 804 368 and
+  5 912 448. With the console alone the heap grows by 246 352 bytes: the panels' grounds and
+  contents (2 x 1280x28 and 2 x 208x48 pixels, 4 bytes each: 366 592 bytes) and their documents, less
+  the console's three rows (153 600 bytes); the shorter maximised windows save more than the panels
+  cost. A ninth window is refused. Playing a track while dragging a
   window keeps the audio `underruns` at 0 under QEMU's HD Audio model.
 
   The 2 624 grows with the rows in the list. It is
@@ -394,7 +432,7 @@ Input       input [status]   input layout us|es
 Everything the console writes is also drawn on the display, in the
 console's window or, with `desktop off`, on the whole screen: the core's
 kprintf hook sees it, and the shell's echo of typed characters goes through
-it too. 100x39 characters in the window (160x45 on the whole screen at
+it too. 100x36 characters in the window (160x45 on the whole screen at
 1280x720), with UTF-8, a cursor, scrolling, line wrap (backspace goes back
 over it), tabs and the ANSI sequences the core prints (colours 30–37, clear
 screen). `term off` leaves the screen to the `display` commands.
@@ -495,19 +533,19 @@ the newer suites, faults were put in on purpose to see them caught (below).
 | `test_audio.py` | 48 | tones (duration, frequency, level, SINAD), WAV files bit for bit, other rates resampled (bit for bit against the host, SINAD), bad files refused |
 | `test_display.py` | 23 | modes, test pattern, text in four colours, clipping, no display |
 | `test_input.py` | 35 | both layouts exactly, editing keys, the layout across a reboot, pointer, clicks, wheel, the console on the screen |
-| `test_window.py` | 139 | one and several windows: drags, raise, focus, close, a covered console, at most 8; rounded frames, shadows and round buttons pixel for pixel; maximise by button and by command; the screen after `desktop bench`, its idle-poll line, and its drag-step line (the pixels composed stay within the two window rectangles grown by the shadow); eight windows all maximised under 512 MiB with `heap_used` reported, every window still drawn and a ninth refused |
+| `test_window.py` | 146 | one and several windows: drags, raise, focus, close, a covered console, at most 8; rounded frames, shadows and round buttons pixel for pixel; maximise by button and by command; the screen after `desktop bench`, its idle-poll line, and its drag-step line (the pixels composed stay within the two window rectangles grown by the shadow); eight windows all maximised under 512 MiB with `heap_used` reported, every window still drawn and a ninth refused |
 | `test_files.py` | 30 | browser and viewer, keys to the focused window, WAV files in the background |
 | `test_fileops.py` | 24 | copy, rename, delete, new folder, every refusal, fsck, the disk after a reboot |
 | `test_resize.py` | 13 | the console shrunk and grown (by its grip) with its text kept, a plain window grown and clamped, the browser re-laid out, an app's window fixed; pixel for pixel |
-| `test_taskbar.py` | 14 | the task bar's buttons; minimise from the title bar and from the bar, restore, focus to the window below, presses where a minimised window was; pixel for pixel |
+| `test_dock.py` | 57 | the shell: the dock lists Console, Files and the apps in the menu's order with their sprites, the whole screen with the top bar and the dock pixel for pixel; the badges against `uptime`, `desktop heap` and `mem` and the audio service through play, pause and stop, a changing badge repainting only its own pill (`doc status`); icons opening, raising and restoring (no second window), the dots; a generic icon after a separator for a window with no entry, gone with it; a new `/APPS` folder in the dock after the menu opens or `apps` scans, not before; the menu with no icon; the badges as buttons |
 | `test_launcher.py` | 78 | four boots: a `/APPS` of good apps (a hostile title, a title over 31 characters, an unknown and a missing sprite) and four things that are not apps (each skipped with exactly one console line); the Start menu pixel for pixel against the model, Start again and Escape closing it, a folder written while running listed the next time it opens, choosing Console, Files and an app (and `open:` staying in the app's folder), names with `/`, `..` or `$$` refused, every window in use, seven windows plus the menu; the default About, Counter and Player apps on a disk with no `/APPS` rebooted with the user's edit kept; 35 apps cut to 32, a menu taller than the screen cut and scrolled with the wheel; a disk with no RedSea volume |
 | `test_player.py` | 68 | the player, end to end by clicks and keys through QMP: its document in `src/launcher_apps.c` equal to the one built from the grammar, no other file in `src/` or `include/` naming it; Start then Player; the window pixel for pixel (stopped, a row selected, paused with the bar at the held position, after a close and reopen, restored from minimised, at the end of a run); Play on the selected row, Pause toggling, Enter, Next, Prev, Stop; the progress growing; the window closed while a track plays (the sound goes on, no fault, the reopened window shows the same track); minimised (playback continues, `dd_repaints` stops); a track deleted after the queue was made (a console message, the next one plays); the last track ending (stopped, no title); `desktop bench` with the player open and nothing changing (idle poll: 0 repaints, 0 pixels); the codec playing 48 kHz at 40 000 to 56 000 frames per wall second; the injector procedure for a disk that already has `/APPS`; a player that does not open is a FAIL line; 4 drags of the window during playback with 0 underruns (QEMU's HD Audio model, not real hardware); Play on the paused track's row resuming it and on another row playing that row; one hart under `-icount`, a document of 4 000 lists of 1 024 rows within 800 000 instructions a pass and a `/MUSIC` over 128 entries reported once |
 | `test_doldoc.py` | 74 | DolDoc windows pixel for pixel against a model of the layout and painting: `doc open` and Enter in the browser, checkbox and tree clicks, `open:` loading and its refusals (`..`, `/`, empty, sub-folders), scrolling with keys and the wheel (three lines a notch, clamped at both ends, a short document stays), clicks after scrolling and after dragging the grip, a binary file, memory given back on close; the five sprites at several sizes and cut by the window edge, the sprite marks, justified paragraphs and their reflow |
 | `test_services.py` | 57 | live elements pixel for pixel: markers for unknown services, repaint within 200 ms of exactly the element's rectangle, a value cut to its box, nothing repainted or composed for 3 s, BAR clamped (0, 500, 1000, over, negative, text), LIST by click and arrows with its ends, the selected row as an argument, Enter, an unknown action, a minimised window not polled and right when restored, `doc set` limits |
 | `test_player_audio.py` | 44 | the audio and files services: `files.music` (only WAV files, sorted, an empty list with no `/MUSIC`, a deleted file gone within 2.5 s), the queue played in order bit for bit in the recording, a corrupt and a deleted file reported and skipped, pause inserting silence with no sample lost and the position held, stop, next on the last track, prev on the first and on others, bad and out-of-range rows, services that cannot write |
-| `test_doldoc_host.py` | 225 | the DolDoc parser, layout, line breaker and sprites, and the audio queue and music listing over a fake volume, built on the host with AddressSanitizer and UBSan: the 64 live elements of a document, a queue where no track starts stopping after one pass, Play before the poll saw a track end, resuming by name, the rescan at row 0; 20 000 fuzzed documents with out-of-memory injection, `dd_justify` against a brute force over every set of breaks, justified layout from the rules, `surf_line` and `dd_sprite` on surfaces ringed by guard words (clipping equals drawing on a larger canvas, any size or position is safe) |
+| `test_doldoc_host.py` | 303 | the DolDoc parser, layout, line breaker and sprites, and the audio queue and music listing over a fake volume, built on the host with AddressSanitizer and UBSan: the 64 live elements of a document, a queue where no track starts stopping after one pass, Play before the poll saw a track end, resuming by name, the rescan at row 0; 20 000 fuzzed documents with out-of-memory injection, `dd_justify` against a brute force over every set of breaks, justified layout from the rules, `surf_line` and `dd_sprite` on surfaces ringed by guard words (clipping equals drawing on a larger canvas, any size or position is safe) |
 | `test_app_logic.py` | 89 | logic in apps: the seeded Counter pixel for pixel through Add and Reset (one and two digits), a second app that needs the busy cell refused with a message and nothing opened while a plain document app still opens, close frees the cell; the events a cell reads exactly (`0x40000000 \| n`, n up to 0x3FFFFFFF, an n over it an error marker); a numeric button with no cell; a hostile cell's `doc_set` with pointers into the kernel, into its code, wrapping the address space, null, an empty name, 64-byte strings (all refused, once on the console, the kernel up), a value that looks like markup shown as plain text with no button, service names that run nothing, another document's VAL of the same name untouched; the 17th name refused once; a tight `doc_set` loop with the console answering within 0.3 s and the repaints and composed pixels bounded by the 10 Hz poll; a cell that finished or faulted leaving its window with frozen values, a canvas app and a second document on the same cell unable to write into the older one, and closing the older window not stopping the newer app; a BAR driven by `doc_set` ("500", a non-number, a negative); `open:` to another page with the cell running (values kept, a numeric button still reaching the cell); a `MAIN.HQ` that does not compile; the Start menu coming back with the reason when the cell is busy, pixel for pixel; a name filling the last bytes of the cell's arena refused; a `MAIN.HQ` that used to stop hart 0 while it compiled (a token nothing consumes, 3000 parentheses, 66 locals) ending in a compile error and a console that answers |
-| `test_apps.py` | 16 | apps in cells: input events exactly, the window pixel for pixel, the console free while an app sleeps, close stops it, the PMP stops a hostile app |
+| `test_apps.py` | 19 | apps in cells: input events exactly, the window pixel for pixel, the console free while an app sleeps, close stops it, the PMP stops a hostile app |
 
 Faults put in on purpose in the player's suite (each makes its check fail and was
 restored): a button's action misspelled in the document and the word
@@ -614,9 +652,8 @@ name makes 5 checks fail.
 
 - **Tested with QEMU's devices only**; a real board would need its own
   display, input and audio drivers.
-- The console is the only window that takes text input as a command line;
-  task bar buttons get narrower as windows open (8 windows at 1280x720:
-  147 pixels each).
+- The console is the only window that takes text input as a command line.
+- The dock holds at most 40 icons, the badges are fixed: the top bar is not configurable.
 - The browser lists at most 64 entries per directory, and does not copy or
   rename folders; the viewer does not wrap lines.
 - Timings in the tests include the console harness, which types 0.1 s per
