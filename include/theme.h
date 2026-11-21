@@ -13,7 +13,7 @@
 #define THEME_BORDER   0x334155        // frames and the light edge of a bevel
 #define THEME_TEXT     0xE2E8F0        // text
 #define THEME_MUTED    0x64748B        // secondary text (an unfocused window's title), never text that needs reading
-#define THEME_ACCENT   0x38BDF8        // links, the selection, the Start button, the focused task button
+#define THEME_ACCENT   0x38BDF8        // links, the selection, the dock's dots
 #define THEME_RUBY     0xEF4444        // errors, close
 #define THEME_AMBER    0xF59E0B        // warnings, maximise
 #define THEME_EMERALD  0x10B981        // good, minimise

@@ -5,26 +5,33 @@
 #include "surface.h"
 #include "theme.h"
 
-// The desktop: the wallpaper and windows that overlap. Window 0 holds
+// The desktop: the wallpaper, windows that overlap and panels. Window 0 holds
 // the console (the on-screen terminal) and cannot be closed; others are
 // made with `window new`. Each window keeps its contents in its own buffer
 // off the screen; the screen is composed from them, only where something
-// changed: wallpaper, the windows (shadow, frame, contents) from the bottom up,
-// the task bar, the pointer on top.
+// changed: wallpaper, the panels below the windows, the windows (shadow, frame, contents) from the
+// bottom up, the panels above the windows, the pointer on top.
 // A press on a window brings it to the front and gives it the focus; its
 // title bar drags it; the round button at the right of the title bar closes it.
-// Windows always stay whole on the screen. Keys go to the focused window
+// Windows always stay whole on the screen and never go above the top margin (the top bar's strip).
+// Keys go to the focused window
 // if it has a program that takes them (the file browser), else to the
 // console. A resizable window has a grip in the bottom-right corner of its
 // contents: dragging it (or `window size`) changes its size in whole
 // characters; the pixels that still fit are kept and its program re-lays
 // itself out (on_resize). The button left of the maximise button minimises a window; the maximise
-// button (not shown on a window that cannot resize) makes it fill the screen above the task bar from (0, 0),
-// in whole characters, and a second press puts it back; dragging or resizing it clears that. Windows have rounded corners and a shadow (frame.h);
-// the task bar along the bottom of the screen has a Start button at its left and a button for every window
-// (in the order they were opened): a press restores a minimised window,
-// minimises the focused one, or brings another to the front. Windows never
-// cover the task bar.
+// button (not shown on a window that cannot resize) makes it fill the work area (the screen between the
+// top and bottom margins) from its top-left corner, in whole characters, and a second press puts it back;
+// dragging or resizing it clears that. Windows have rounded corners and a shadow (frame.h).
+//
+// Panels: a panel is a Window with `panel` set, kept in its own small array (PANEL_MAX, not counted in
+// WIN_MAX or `count`, never listed, never focused). It has no frame: its contents are its whole
+// rectangle, anchored where its owner places it. It sits below every window or above them all. Its
+// ground is the wallpaper under it blended once with a tint (built when it is placed, so again on a mode
+// change), and its contents start as a copy of the ground; with a radius its corners are cut by the
+// frame's corner masks (FRAME_RADIUS) when it is composed. A press on a panel goes to its on_click and
+// changes no focus; the wheel and keys never reach it. The margins keep a strip at the top (no window
+// goes there) and one at the bottom (only maximise keeps out of it), set by whoever provides the panels.
 
 #define WIN_BORDER          1
 #define WIN_TITLE_H         26
@@ -59,21 +66,8 @@
 #define WIN_Y0              40
 #define WIN_GRIP            12              // the resize grip: the contents' last 12 x 12 pixels
 #define WIN_GRIP_INSET      2               // its diagonals start this far in, clear of the rounded corner
-#define TASKBAR_H           24
-#define TASKBAR_BG          THEME_DEEP
-#define TASK_BTN_W          150             // at most; narrower when many windows are open
-#define TASK_BTN_H          20
-#define TASK_GAP            4
-#define TASK_BG             THEME_RAISED
-#define TASK_ON_BG          THEME_RAISED    // the focused window's button
-#define TASK_TEXT           THEME_TEXT
-#define TASK_ON_TEXT        THEME_ACCENT
-#define TASK_MIN_BG         THEME_DEEP      // a minimised window's button
-#define TASK_MIN_TEXT       THEME_TEXT
-#define START_BTN_W         64              // the Start button, at the left of the task bar: an outline
-#define START_BG            TASKBAR_BG
-#define START_LINE          THEME_ACCENT
-#define START_TEXT          THEME_ACCENT
+#define WIN_TAG_MAX         32
+#define PANEL_MAX           4
 #define WIN_MIN_COLS        16
 #define WIN_MIN_ROWS        3
 
@@ -105,8 +99,8 @@ struct Window {
     U32     cols, rows;                     // text area in characters
     Bool    closable;
     Bool    resizable;
-    Bool    minimized;                      // not drawn, no presses; its task bar button restores it
-    Bool    maximized;                      // fills the screen above the task bar; kept while minimised
+    Bool    minimized;                      // not drawn, no presses; its dock icon restores it
+    Bool    maximized;                      // fills the work area; kept while minimised
     I32     rx, ry;                         // where it was before it was maximised
     U32     rcols, rrows;                   // and how large
     U32     paper;                          // colour of contents newly exposed by a resize
@@ -121,6 +115,15 @@ struct Window {
     // what it wants from `old`. Without it the old pixels are kept top-left.
     U0    (*on_resize)(Window* w, const Surface* old);
     U0*     data;
+    char    tag[WIN_TAG_MAX];               // what it belongs to, for the dock ("" : nothing); desktop_set_tag
+    // Panels only:
+    Bool    panel;
+    Bool    above;                          // above every window (else below them all)
+    Bool    rounded;                        // corners cut by the frame's masks
+    Bool    placed;                         // has a rectangle and surfaces
+    U32     tint;
+    U8      tint_alpha;
+    Surface ground;                         // the wallpaper under it blended with the tint, w x h
 };
 
 typedef struct {
@@ -153,9 +156,26 @@ Bool          desktop_key(U32 key);         // TRUE if the focused window's prog
 U0            desktop_show(Window* w);      // its contents were redrawn: compose them
 U0            desktop_show_rect(Window* w, I32 x, I32 y, I32 rw, I32 rh);   // only that part of its contents (clipped to them)
 U0            desktop_set_title(Window* w, const char* title);
-// Called when the Start button is pressed (NULL: nothing happens). Set by whatever
-// provides the menu; the desktop does not know what it is.
+// Called by the action that opens the start menu (NULL: nothing happens). Set by whatever provides
+// the menu; the desktop does not know what it is.
 extern U0   (*desktop_on_start)(U0);
+// Called after a window opened or closed or its tag changed (NULL: nothing), and after a mode change
+// once the wallpaper is built and before the screen is composed (so panels can be placed again).
+extern U0   (*desktop_on_windows)(U0);
+extern U0   (*desktop_on_mode)(U0);
+U0            desktop_set_tag(Window* w, const char* tag);
+// The strips at the top (no window goes there) and at the bottom (maximise stays out of it), in pixels.
+U0            desktop_set_margins(U32 top, U32 bottom);
+U32           desktop_top(U0);
+// Panels. desktop_new_panel: a free slot, not yet placed (NULL: none). desktop_panel_place gives it the
+// rectangle (x, y, w, h), builds its ground and fills its contents with it; FALSE (nothing changed) when
+// there is no memory. A placed panel's contents are drawn on through w->content as for any window and
+// shown with desktop_show / desktop_show_rect.
+Window*       desktop_new_panel(Bool above, U32 tint, U8 tint_alpha, Bool rounded);
+Bool          desktop_panel_place(Window* p, I32 x, I32 y, U32 w, U32 h);
+Window*       desktop_panel(U32 k);         // slot k (0..PANEL_MAX-1) if it is in use, else NULL
+// Windows in the order they were opened (at most WIN_MAX); returns how many.
+U32           desktop_windows(Window** out);
 U0            desktop_shell_register(U0);
 
 #endif // DESKTOP_H

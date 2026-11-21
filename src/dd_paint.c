@@ -53,12 +53,35 @@ U32 dd_list_row(const DdLive* L, U32 r, char* out) {
     return L->item && L->item->list ? L->item->list(r, out, DD_TEXT_MAX + 1) : 0;
 }
 
+#define DD_PILL_LINE    THEME_BORDER
+#define DD_PILL_R       8              // the pill's ends: one-pixel circles of radius 8, so it is 17 rows high
+
+// A badge's pill: the outline of a (w x 17) rectangle whose ends are half circles, at (x, y).
+static U0 pill(Surface* s, I32 x, I32 y, I32 w) {
+    I32 r = DD_PILL_R;
+    if (w < 2 * r) return;
+    surf_fill(s, x + r, y, w - 2 * r, 1, DD_PILL_LINE);
+    surf_fill(s, x + r, y + 2 * r, w - 2 * r, 1, DD_PILL_LINE);
+    Surface l = surf_view(s, x, y, r, 2 * r + 1), rt = surf_view(s, x + w - r, y, r, 2 * r + 1);
+    I32 lx = x < 0 ? x : 0, ly = y < 0 ? y : 0;             // the view's corner may be cut by the surface
+    I32 rx = x + w - r < 0 ? x + w - r : 0;
+    surf_ring(&l, r + lx, r + ly, r, DD_PILL_LINE, 255);
+    surf_ring(&rt, -1 + rx, r + ly, r, DD_PILL_LINE, 255);
+}
+
+// The ground under an entry's box: the paper, or the document's ground surface (a panel's).
+static U0 ground(const Dd* d, const DdEntry* e, Surface* s, I32 x, I32 y) {
+    if (!d->ground) { surf_fill(s, x, y, e->w, e->h, WIN_PAPER); return; }
+    Surface g = surf_view(d->ground, e->x + d->gx, e->y + d->gy, e->w, e->h);
+    surf_blit(s, x, y, &g);
+}
+
 // A VAL, BAR or LIST of a bound document, painted whole inside its own box.
 static U0 paint_live(Dd* d, const DdEntry* e, Surface* s, I32 x, I32 y) {
     if (!d->live || !e->live || e->live > d->nlive) return;
     const DdLive* L = &d->live[e->live - 1];
     I32 rows = e->kind == DD_LIST ? e->num : 1;
-    surf_fill(s, x, y, e->w, e->h, WIN_PAPER);
+    ground(d, e, s, x, y);
     if (!L->item && !L->cell) {                            // no such service: say so, cut to the box
         char m[DD_MARKER_MAX];
         marker(e, m);
@@ -66,7 +89,13 @@ static U0 paint_live(Dd* d, const DdEntry* e, Surface* s, I32 x, I32 y) {
         surf_text(&box, 0, 0, m, DD_PAINT_ERROR);
         return;
     }
-    if (e->kind == DD_VALUE) {
+    if (e->kind == DD_VALUE && e->action[0]) {         // a badge: the pill, the value centred in it
+        I32 len = text_len(L->text), room = e->w / DD_CW - 2;
+        if (len > room) len = room;
+        pill(s, x, y, e->w);
+        for (I32 k = 0; k < len; k++)
+            surf_glyph(s, x + DD_CW + (room - len) * DD_CW / 2 + k * DD_CW, y, (U32)(U8)L->text[k], e->fg, 0, FALSE);
+    } else if (e->kind == DD_VALUE) {
         I32 len = text_len(L->text), cols = e->w / DD_CW;
         if (len * DD_CW <= e->w) surf_text(s, x, y, L->text, e->fg);
         else if (cols >= 1)

@@ -26,7 +26,11 @@
 #define DD_LIST_ROW_H   18
 
 U64 dd_repaints;
-static U32 s_bound;                    // document windows with at least one live element
+U64 dd_repaint_px;                     // pixels those repaints showed (each its element's visible box)
+U64 dd_panel_repaints;                 // the same for the panels' documents, counted apart
+U64 dd_panel_px;
+static U32 s_bound;                    // documents (windows and panels) with at least one live element
+static U32 s_bound_panels;             // the panels among them
 static U64 s_next_poll;                // uptime (ms) of the next poll
 
 #define CELL_VALS  16                  // values a document's cell can set
@@ -49,6 +53,10 @@ typedef struct {
     CellVal cv[CELL_VALS];             // the values that cell set (doc_set); bound names look here first
     U32   ncv;
     Bool  cv_full;                     // the overflow was reported
+    Bool  panel;                       // a panel's document: no status line, no scrolling, on the panel's ground
+    I32   padx, pady;                  // panel: where the document starts in the contents
+    U0  (*overlay)(Window* w);         // panel: drawn over the document after a full paint (may be NULL)
+    U0  (*on_live)(Window* w);         // panel: after a live element was repainted (may be NULL)
 } DdWin;
 
 static U0 copy(char* out, U32 max, const char* in) {
@@ -67,15 +75,40 @@ static Bool has_prefix(const char* s, const char* p) {
     return TRUE;
 }
 
-static I32 view_h(const Window* w) { return (I32)(w->rows - 1) * FONT_HEIGHT; }
+static I32 view_h(const Window* w) {
+    const DdWin* dw = (const DdWin*)w->data;
+    if (dw && dw->panel) return w->content.h - 2 * dw->pady;
+    return (I32)(w->rows - 1) * FONT_HEIGHT;
+}
+
+// Where the document's view starts in the contents: (0, 0), or a panel's padding.
+static I32 org_x(const Window* w) { const DdWin* dw = (const DdWin*)w->data; return dw && dw->panel ? dw->padx : 0; }
+static I32 org_y(const Window* w) { const DdWin* dw = (const DdWin*)w->data; return dw && dw->panel ? dw->pady : 0; }
 
 static I32 max_scroll(const Window* w, const Dd* d) {
     I32 m = d->height - view_h(w);
     return m > 0 ? m : 0;
 }
 
+static U0 draw_panel_doc(Window* w) {
+    DdWin* dw = (DdWin*)w->data;
+    if (!w->placed) return;
+    SurfaceDamageFn saved = w->content.damage;
+    w->content.damage = NULL;
+    surf_blit(&w->content, 0, 0, &w->ground);
+    dw->d->ground = &w->ground;
+    dw->d->gx = dw->padx;
+    dw->d->gy = dw->pady;
+    Surface v = surf_view(&w->content, dw->padx, dw->pady, w->content.w - 2 * dw->padx, view_h(w));
+    dd_paint(dw->d, &v, 0);
+    if (dw->overlay) dw->overlay(w);
+    w->content.damage = saved;
+    desktop_show(w);
+}
+
 static U0 draw(Window* w) {
     DdWin* dw = (DdWin*)w->data;
+    if (dw->panel) { draw_panel_doc(w); return; }
     SurfaceDamageFn saved = w->content.damage;
     w->content.damage = NULL;
     surf_fill(&w->content, 0, 0, w->content.w, w->content.h, WIN_PAPER);
@@ -93,7 +126,7 @@ static U0 draw(Window* w) {
 
 static U0 relayout(Window* w) {
     DdWin* dw = (DdWin*)w->data;
-    dd_layout(dw->d, w->content.w);
+    dd_layout(dw->d, w->content.w - 2 * org_x(w));
     I32 m = max_scroll(w, dw->d);
     if (dw->scroll > m) dw->scroll = m;
 }
@@ -217,12 +250,12 @@ static U0 bind(const Window* w, const DdWin* dw, Dd* d) {
 
 // The window takes d in place of the one it has (freed), live elements bound.
 static U0 adopt(const Window* w, DdWin* dw, Dd* d) {
-    if (dw->d && dw->d->nlive) s_bound--;
+    if (dw->d && dw->d->nlive) { s_bound--; if (dw->panel) s_bound_panels--; }
     dd_free(dw->d);
     dw->d = d;
     dw->scroll = 0;
     bind(w, dw, d);
-    if (d->nlive) s_bound++;
+    if (d->nlive) { s_bound++; if (dw->panel) s_bound_panels++; }
 }
 
 // Paints one live element again over its visible part and shows just that part.
@@ -230,15 +263,20 @@ static U0 repaint_live(Window* w, DdLive* L) {
     DdWin* dw = (DdWin*)w->data;
     const DdEntry* e = &dw->d->e[L->entry];
     if (e->w <= 0 || e->h <= 0) return;                    // inside a folded tree
-    Surface v = surf_view(&w->content, e->x, e->y - dw->scroll, e->w, e->h);
-    I32 vh = view_h(w);
+    if (dw->panel && !w->placed) return;
+    I32 ox = org_x(w), oy = org_y(w);
+    Surface area = surf_view(&w->content, ox, oy, w->content.w - 2 * ox, view_h(w));   // the document's view
+    Surface v = surf_view(&area, e->x, e->y - dw->scroll, e->w, e->h);
+    I32 vh = area.h;
     if (!v.px) return;
     I32 x0 = e->x < 0 ? 0 : e->x, y0 = e->y - dw->scroll < 0 ? 0 : e->y - dw->scroll;
     if (y0 >= vh) return;
-    if (y0 + v.h > vh) v = surf_view(&w->content, x0, y0, v.w, vh - y0);   // not into the status line
+    if (y0 + v.h > vh) v = surf_view(&area, x0, y0, v.w, vh - y0);   // not into the status line
     dd_paint_at(dw->d, L->entry, &v, x0, y0 + dw->scroll);
-    desktop_show_rect(w, x0, y0, v.w, v.h);
-    dd_repaints++;
+    desktop_show_rect(w, ox + x0, oy + y0, v.w, v.h);
+    if (dw->panel) { dd_panel_repaints++; dd_panel_px += (U64)v.w * (U64)v.h; }
+    else { dd_repaints++; dd_repaint_px += (U64)v.w * (U64)v.h; }
+    if (dw->on_live) dw->on_live(w);
 }
 
 static DdLive* first_list(Dd* d) {
@@ -408,6 +446,9 @@ U0 dd_cell_ended(Window* w, const char* how) {
 static U0 doc_click(Window* w, I32 x, I32 y, Bool dbl) {
     (U0)dbl;
     DdWin* dw = (DdWin*)w->data;
+    if (!dw) return;
+    x -= org_x(w);
+    y -= org_y(w);
     if (y < 0 || y >= view_h(w)) return;
     if (list_click(w, x, y + dw->scroll)) return;
     DdEntry* e = dd_hit(dw->d, x, y + dw->scroll);
@@ -416,7 +457,7 @@ static U0 doc_click(Window* w, I32 x, I32 y, Bool dbl) {
         run_number(w, (U32)e->num);
         return;
     }
-    if (e->kind == DD_BUTTON || e->kind == DD_LINK) {
+    if (e->kind == DD_BUTTON || e->kind == DD_LINK || e->kind == DD_SPRITE || e->kind == DD_VALUE) {   // dd_hit: these have an action
         char action[DD_ACTION_MAX];                        // the entry is freed if the action loads a document
         copy(action, sizeof(action), e->action);
         run_action(w, action);
@@ -497,6 +538,15 @@ U0 dd_poll_now(U0) {
             if (refresh(w, dw, &dw->d->e[L->entry], L)) repaint_live(w, L);
         }
     }
+    for (U32 k = 0; k < PANEL_MAX; k++) {                  // the panels' documents, always shown
+        Window* p = desktop_panel(k);
+        if (!p || p->on_click != doc_click || !p->data) continue;
+        DdWin* dw = (DdWin*)p->data;
+        for (U32 i = 0; i < dw->d->nlive; i++) {
+            DdLive* L = &dw->d->live[i];
+            if (refresh(p, dw, &dw->d->e[L->entry], L)) repaint_live(p, L);
+        }
+    }
 }
 
 U0 dd_poll(U0) {
@@ -516,7 +566,7 @@ static U0 doc_resized(Window* w, const Surface* old) {
 static U0 doc_close(Window* w) {
     DdWin* dw = (DdWin*)w->data;
     if (!dw) return;
-    if (dw->d && dw->d->nlive) s_bound--;
+    if (dw->d && dw->d->nlive) { s_bound--; if (dw->panel) s_bound_panels--; }
     if (dw->cell >= 0) apps_doc_closed(w->id, (U32)dw->cell, dw->gen);   // stops its cell
     dd_free(dw->d);
     Free(dw);
@@ -547,6 +597,55 @@ static Window* make_window(Dd* d, const char* dir, const char* label, const char
     title_of(w);
     draw(w);
     return w;
+}
+
+// ---- panels ------------------------------------------------------------------------------
+
+Bool dd_panel_set(Window* p, const char* src, size_t len, I32 padx, I32 pady, U0 (*overlay)(Window* w),
+                  U0 (*on_live)(Window* w)) {
+    if (!p || !p->panel) return FALSE;
+    Dd* d = dd_parse(src, len);
+    if (!d) return FALSE;
+    DdWin* dw = (DdWin*)p->data;
+    if (!dw) {
+        dw = (DdWin*)Malloc(sizeof(DdWin));
+        if (!dw) { dd_free(d); return FALSE; }
+        MemSet(dw, 0, sizeof(*dw));
+        dw->cell = -1;
+        dw->panel = TRUE;
+        p->data = dw;
+        p->on_click = doc_click;
+    }
+    dw->padx = padx;
+    dw->pady = pady;
+    dw->overlay = overlay;
+    dw->on_live = on_live;
+    adopt(p, dw, d);
+    return TRUE;
+}
+
+U0 dd_panel_measure(Window* p, I32 width, I32* w, I32* h) {
+    *w = *h = 0;
+    DdWin* dw = p ? (DdWin*)p->data : NULL;
+    if (!dw || !dw->panel) return;
+    dd_layout(dw->d, width);
+    for (U32 i = 0; i < dw->d->count; i++) {
+        const DdEntry* e = &dw->d->e[i];
+        if (e->x + e->w > *w) *w = e->x + e->w;
+        if (e->y + e->h > *h) *h = e->y + e->h;
+    }
+}
+
+U0 dd_panel_draw(Window* p) {
+    DdWin* dw = p ? (DdWin*)p->data : NULL;
+    if (!dw || !dw->panel || !p->placed) return;
+    relayout(p);
+    draw(p);
+}
+
+Dd* dd_panel_doc(Window* p) {
+    DdWin* dw = p ? (DdWin*)p->data : NULL;
+    return dw && dw->panel ? dw->d : NULL;
 }
 
 Window* dd_open(const char* path, char* why, U32 why_max) {
@@ -593,8 +692,9 @@ static Bool doc_run(const char* cmd) {
             kprintf("Doc %u: %s, %u entries, scroll %d, status \"%s\"\n", (U64)w->id, dw->label, (U64)dw->d->count,
                     (I64)dw->scroll, dw->msg);
         }
-        kprintf("Live: %u bound document(s), %u element repaints, %u pixels composed\n", (U64)s_bound, dd_repaints,
-                desktop_state()->composed_px);
+        kprintf("Live: %u bound document(s), %u element repaints, %u pixels composed, %u pixels repainted; "
+                "panels: %u bound, %u element repaints, %u pixels repainted\n", (U64)(s_bound - s_bound_panels),
+                dd_repaints, desktop_state()->composed_px, dd_repaint_px, (U64)s_bound_panels, dd_panel_repaints, dd_panel_px);
         return TRUE;
     }
     if (StrCmp(cmd, "doc") == 0 || shell_is_prefix("doc ", cmd)) {

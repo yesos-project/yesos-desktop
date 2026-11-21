@@ -193,6 +193,10 @@ static U32 sprite_id(const char* name) {
     if (StrCmp(name, "terminal") == 0) return DD_SP_TERMINAL;
     if (StrCmp(name, "files") == 0)    return DD_SP_FILES;
     if (StrCmp(name, "audio") == 0)    return DD_SP_AUDIO;
+    if (StrCmp(name, "system") == 0)   return DD_SP_SYSTEM;
+    if (StrCmp(name, "clock") == 0)    return DD_SP_CLOCK;
+    if (StrCmp(name, "logo") == 0)     return DD_SP_LOGO;
+    if (StrCmp(name, "generic") == 0)  return DD_SP_GENERIC;
     return DD_SP_NONE;
 }
 
@@ -280,15 +284,20 @@ static Bool do_tag(Parser* p, const char* t, size_t len) {
     if (StrCmp(name, "SP") == 0) {
         n1 = n2 = DD_SP_DEFAULT;
         if (!str_arg(&c, s1, DD_TEXT_MAX)) return FALSE;
+        s2[0] = 0;
         if (!at_end(&c)) {
             if (!comma(&c) || !num_arg(&c, &n1, DD_SP_MAX) || n1 < 1) return FALSE;
             if (!at_end(&c) && (!comma(&c) || !num_arg(&c, &n2, DD_SP_MAX) || n2 < 1)) return FALSE;
+            if (!at_end(&c) && (!comma(&c) || !str_arg(&c, s2, DD_ACTION_MAX - 1) || !s2[0])) return FALSE;   // SP,"name",w,h,"action"
             if (!at_end(&c)) return FALSE;
         }
         U32 id = sprite_id(s1);
         if (!id) return FALSE;
         e = add(p, DD_SPRITE, p->fg, 0);
-        if (e) { set_text(e, s1); e->num = (I32)id; e->w = n1; e->h = n2; }
+        if (e) {
+            set_text(e, s1); e->num = (I32)id; e->w = n1; e->h = n2;
+            for (U32 i = 0; (e->action[i] = s2[i]) != 0; i++) {}
+        }
         return TRUE;
     }
     if (StrCmp(name, "APP") == 0) {
@@ -299,11 +308,17 @@ static Bool do_tag(Parser* p, const char* t, size_t len) {
     }
     if (StrCmp(name, "VAL") == 0) {
         n1 = DD_VAL_DEFAULT;
+        s2[0] = 0;
         if (!str_arg(&c, s1, DD_TEXT_MAX)) return FALSE;
-        if (!at_end(&c) && (!comma(&c) || !num_arg(&c, &n1, DD_TEXT_MAX) || n1 < 1 || !at_end(&c))) return FALSE;
+        if (!at_end(&c) && (!comma(&c) || !num_arg(&c, &n1, DD_TEXT_MAX) || n1 < 1)) return FALSE;
+        if (!at_end(&c) && (!comma(&c) || !str_arg(&c, s2, DD_ACTION_MAX - 1) || !s2[0])) return FALSE;   // VAL,"name",n,"action": a badge
+        if (!at_end(&c)) return FALSE;
         if (!live_slot(p)) return TRUE;
         e = add(p, DD_VALUE, p->fg, 0);
-        if (e) { set_text(e, s1); e->num = n1; }
+        if (e) {
+            set_text(e, s1); e->num = n1;
+            for (U32 i = 0; (e->action[i] = s2[i]) != 0; i++) {}
+        }
         return TRUE;
     }
     if (StrCmp(name, "BAR") == 0 || StrCmp(name, "LIST") == 0) {
@@ -348,6 +363,8 @@ Dd* dd_parse(const char* src, size_t len) {
     d->nsegs = d->capsegs = 0;
     d->live = NULL;
     d->nlive = 0;
+    d->ground = NULL;
+    d->gx = d->gy = 0;
 
     Parser* p = (Parser*)Malloc(sizeof(Parser));
     if (!p) { Free(d); return NULL; }

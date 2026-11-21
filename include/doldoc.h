@@ -13,10 +13,12 @@
 // Tags: RED GREEN BLUE YELLOW CYAN MAGENTA WHITE GOLD EMERALD (text colour),
 // JU,0 / JU,1 (justify), BT,"label","action" or BT,"label",n (n: 0..0x3FFFFFFF, an
 // event for the document's cell, see apps.h), LK,"label","action",
-// CB,"label",id[,0|1], TR,"title", SP,"name"[,w[,h]] (name: cross, torus,
-// terminal, files or audio; any other name is an error),
+// CB,"label",id[,0|1], TR,"title", SP,"name"[,w,h[,"action"]] (name: cross, torus,
+// terminal, files, audio, system, clock, logo or generic; any other name is an error; with an action
+// the sprite is clickable and runs it like a button),
 // APP,"title"[,sprite] (document metadata, no entry),
-// VAL,"name"[,chars], BAR,"name",width, LIST,"name",rows.
+// VAL,"name"[,chars[,"action"]] (with an action: a badge, the value centred in an outlined pill
+// (chars + 2) cells wide, clickable like a button), BAR,"name",width, LIST,"name",rows.
 
 #define DD_MAX_SOURCE   (256 * 1024)   // bytes of source accepted
 #define DD_MAX_ENTRIES  4096           // entries kept; the last one is DD_ERROR if cut
@@ -37,7 +39,7 @@ typedef enum {
 typedef struct {
     DdKind kind;
     char   text[DD_TEXT_MAX + 1];      // text, label, title, name or sprite name
-    char   action[DD_ACTION_MAX];      // BT and LK: the action string
+    char   action[DD_ACTION_MAX];      // BT and LK: the action string; SP and VAL: "" or their action
     U32    fg, bg;                     // bg 0: transparent
     I32    num;                        // CB: id; BAR: width; LIST: rows; SP: DD_SP_* id; VAL: characters; numeric BT: n
     Bool   checked;                    // CB: initial state
@@ -63,8 +65,14 @@ typedef struct {
 // Sprite ids (SP entries, and the CB and TR marks). 0 and unknown ids draw nothing.
 enum {
     DD_SP_NONE = 0, DD_SP_CROSS, DD_SP_TORUS, DD_SP_CHECK_ON, DD_SP_CHECK_OFF,
-    DD_SP_TREE_OPEN, DD_SP_TREE_SHUT, DD_SP_TERMINAL, DD_SP_FILES, DD_SP_AUDIO
+    DD_SP_TREE_OPEN, DD_SP_TREE_SHUT, DD_SP_TERMINAL, DD_SP_FILES, DD_SP_AUDIO,
+    DD_SP_SYSTEM, DD_SP_CLOCK, DD_SP_LOGO, DD_SP_GENERIC
 };
+#define DD_SP_LAST  DD_SP_GENERIC
+// Terminal, files and audio draw their full icon in a box at least DD_ICON x DD_ICON (the 32 x 32 picture
+// centred in it) and their small line drawing in a smaller box; system, clock, logo and generic always
+// draw the 32 x 32 picture, centred in the box and cut to it.
+#define DD_ICON     32
 
 // A run of characters of one TEXT entry that justification placed: text[off..off+len)
 // at x,y (document coordinates). A word that spans two entries is two pieces.
@@ -88,6 +96,8 @@ typedef struct {
     U32      nsegs, capsegs;           // used, allocated
     DdLive*  live;                     // src/dd_window.c: one per VAL, BAR and LIST, or NULL
     U32      nlive;
+    const Surface* ground;             // NULL: live elements are painted on WIN_PAPER; else on this
+    I32      gx, gy;                   //   surface's pixels, the document's (0, 0) being its (gx, gy) (panels)
 } Dd;
 
 // NULL only when out of memory or len > DD_MAX_SOURCE. src need not be
@@ -206,6 +216,22 @@ Bool dd_cell_set(Window* w, U32 cell, U32 gen, const char* name, const char* val
 U0   dd_set_status(Window* w, const char* msg);          // the status line of a document window (a menu too)
 U0   dd_cell_ended(Window* w, const char* how);            // status line: the values are frozen
 U0 dd_poll_now(U0);                        // the same pass with no 100 ms limit (desktop bench)
+
+// Panels (desktop.h) hold built-in documents: no status line, no scrolling, no keys; the document starts
+// (padx, pady) into the panel and its live elements are painted on the panel's ground. dd_panel_set
+// gives panel p the document src (parsed now, bound, replacing the one it had; FALSE: out of memory,
+// nothing changed); overlay is drawn after every full paint, on_live after a live element is repainted
+// (either may be NULL). Nothing is drawn until dd_panel_draw, which lays the document out for the
+// panel's width less 2 * padx and paints it whole. dd_panel_measure lays it out for `width` and gives
+// the extent of its entries. Clicks run actions as in a window; dd_poll reads its live elements.
+Bool dd_panel_set(Window* p, const char* src, size_t len, I32 padx, I32 pady, U0 (*overlay)(Window* w),
+                  U0 (*on_live)(Window* w));
+U0   dd_panel_measure(Window* p, I32 width, I32* w, I32* h);
+U0   dd_panel_draw(Window* p);
+Dd*  dd_panel_doc(Window* p);              // its document, or NULL
 extern U64 dd_repaints;                     // element repaints since boot
+extern U64 dd_repaint_px;                   // the pixels they showed: each one its element's visible box
+extern U64 dd_panel_repaints;               // the same two for the panels' documents (top bar, dock), apart
+extern U64 dd_panel_px;
 
 #endif // DOLDOC_H

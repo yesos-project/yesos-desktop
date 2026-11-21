@@ -30,6 +30,8 @@ static I32 isqrt(I32 n) {
 
 static I64 max3(I64 a, I64 b, I64 c) { I64 m = a > b ? a : b; return m > c ? m : c; }
 
+const U8* wframe_corners(U0) { return s_corner; }
+
 Bool wframe_init(U0) {
     if (s_shadow) return TRUE;
     U8* m = (U8*)Malloc(4 * R * R + N * N);

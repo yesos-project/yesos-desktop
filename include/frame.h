@@ -25,6 +25,9 @@
 // Computes the masks once. FALSE when there is no memory for them: then the corners are square and
 // there is no shadow.
 Bool wframe_init(U0);
+// The four corner masks, FRAME_RADIUS x FRAME_RADIUS each, rows FRAME_RADIUS bytes apart, in the order
+// top-left, top-right, bottom-left, bottom-right (all 255 if wframe_init had no memory). Panels use them.
+const U8* wframe_corners(U0);
 // The shadow of the window (x, y, w, h) on v. Inside the window only where the body is not opaque
 // (its corners): the body is drawn over it.
 U0   wframe_shadow(Surface* v, I32 x, I32 y, I32 w, I32 h);

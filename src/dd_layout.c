@@ -15,6 +15,7 @@
 #define DD_GAP       DD_CW             // after a button, link, checkbox, sprite, bar
 #define DD_MIN_W     8
 #define DD_SP_DEFAULT 24               // as in the parser
+#define DD_PILL_H    (DD_CH + 1)       // a badge's pill: 17 rows (dd_paint.c)
 
 typedef struct {
     I32  width;
@@ -41,8 +42,10 @@ static U0 zero(DdEntry* e) {
     if (e->kind != DD_SPRITE) e->w = e->h = 0;   // a sprite keeps the size it asked for
 }
 
+// A sprite or a value with an action is clickable too (a dock icon, a badge).
 static Bool clickable(const DdEntry* e) {
-    return e->kind == DD_BUTTON || e->kind == DD_LINK || e->kind == DD_CHECK || e->kind == DD_TREE;
+    return e->kind == DD_BUTTON || e->kind == DD_LINK || e->kind == DD_CHECK || e->kind == DD_TREE ||
+           ((e->kind == DD_SPRITE || e->kind == DD_VALUE) && e->action[0]);
 }
 
 // Justification keeps the entries as they are and records where each word
@@ -206,6 +209,9 @@ U0 dd_layout(Dd* d, I32 width) {
             if (e->h <= 0) e->h = DD_SP_DEFAULT;
             w = e->w; h = e->h; gap = DD_GAP; break;
         case DD_BAR:    w = e->num > 0 ? e->num : 0; h = DD_CH; gap = DD_GAP; break;
+        case DD_VALUE:
+            if (e->action[0]) { w = (len + 2) * DD_CW; h = DD_PILL_H; gap = DD_GAP; break; }   // a badge: never wraps
+            w = len * DD_CW; h = DD_CH; wraps = TRUE; break;
         case DD_LIST:   w = l.width; h = (e->num > 0 ? e->num : 0) * DD_LINE; own_line = TRUE; break;
         default:        w = len * DD_CW; h = DD_CH; wraps = TRUE; break;   // TEXT, VALUE, ERROR
         }

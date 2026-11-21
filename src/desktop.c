@@ -15,6 +15,8 @@
 #include "yesmath.h"
 
 U0 (*desktop_on_start)(U0);
+U0 (*desktop_on_windows)(U0);
+U0 (*desktop_on_mode)(U0);
 
 static DesktopState g;
 static Window s_win[WIN_MAX];
@@ -27,6 +29,8 @@ static U64    s_click_ms;
 // The wallpaper, the whole screen built once (3.6 MB at 1280x720, Malloc'd here and rebuilt on a mode
 // change); compose() copies the zone from it. px == NULL when Malloc failed: the zone is a flat THEME_DEEP.
 static Surface s_wall;
+static Window  s_panel[PANEL_MAX];
+static U32     s_top, s_bottom;             // the margins (desktop_set_margins)
 
 DesktopState* desktop_state(U0) { return &g; }
 
@@ -44,20 +48,34 @@ static Window* top_shown(U0) {
     return NULL;
 }
 
-// The screen above the task bar: where windows live.
-static I32 usable_h(U0) {
+// The top margin, as far as the mode allows.
+static I32 top_y(U0) {
     DisplayState* d = display_state();
-    return d->height > TASKBAR_H ? (I32)(d->height - TASKBAR_H) : (I32)d->height;
+    return s_top < d->height ? (I32)s_top : 0;
 }
 
+// The work area's height: the screen between the margins (what maximise fills and new windows fit in).
+static I32 usable_h(U0) {
+    DisplayState* d = display_state();
+    return d->height > s_top + s_bottom ? (I32)(d->height - s_top - s_bottom) : (I32)d->height;
+}
+
+// Whole on the screen, never above the top margin (a window may reach under a bottom panel).
 static U0 clamp(const Window* w, I32* x, I32* y) {
     DisplayState* d = display_state();
-    I32 maxx = (I32)d->width - (I32)w->w, maxy = usable_h() - (I32)w->h;
+    I32 maxx = (I32)d->width - (I32)w->w, maxy = (I32)d->height - (I32)w->h;
     if (*x > maxx) *x = maxx;
     if (*y > maxy) *y = maxy;
     if (*x < 0) *x = 0;
-    if (*y < 0) *y = 0;
+    if (*y < top_y()) *y = top_y();
 }
+
+U0 desktop_set_margins(U32 top, U32 bottom) {
+    s_top = top;
+    s_bottom = bottom;
+}
+
+U32 desktop_top(U0) { return (U32)top_y(); }
 
 // The largest text area that fits the mode with a 16-pixel margin.
 static U0 fit(U32* cols, U32* rows) {
@@ -80,7 +98,7 @@ static U0 set_size(Window* w, U32 cols, U32 rows) {
 }
 
 // The largest text area a maximised window can have: the frame (border and title bar) fills the width
-// and the screen above the task bar, in whole characters.
+// and the work area's height, in whole characters.
 static U0 max_size(U32* cols, U32* rows) {
     DisplayState* d = display_state();
     U32 c = d->width > 2 * WIN_BORDER ? (d->width - 2 * WIN_BORDER) / FONT_WIDTH : 1;
@@ -120,8 +138,6 @@ static I32 button_at(const Window* w, I32 rx, I32 ry) {
     return -1;
 }
 
-// ---- the task bar ------------------------------------------------------------------
-
 // Windows in the order they were opened (their ids).
 static U32 by_id(Window** out) {
     U32 n = 0;
@@ -131,66 +147,7 @@ static U32 by_id(Window** out) {
     return n;
 }
 
-// Where the window buttons start: after the Start button.
-#define TASK_X0 (TASK_GAP + START_BTN_W + TASK_GAP)
-
-static I32 task_btn_w(U32 n) {
-    DisplayState* d = display_state();
-    I32 bw = n ? ((I32)d->width - START_BTN_W - 2 * TASK_GAP) / (I32)n - TASK_GAP : TASK_BTN_W;
-    return bw < TASK_BTN_W ? bw : TASK_BTN_W;
-}
-
-// The task bar on view v, whose (0, 0) is the screen's (rx, ry).
-static U0 draw_taskbar(Surface* v, I32 rx, I32 ry) {
-    DisplayState* d = display_state();
-    I32 ty = usable_h() - ry;
-    if (ty >= v->h || ty + TASKBAR_H <= 0) return;
-    surf_fill(v, -rx, ty, (I32)d->width, TASKBAR_H, TASKBAR_BG);
-    {                                               // Start: a one-pixel outline, its label centred
-        I32 sx = TASK_GAP - rx, sy = ty + (TASKBAR_H - TASK_BTN_H) / 2;
-        const char* t = "Start";
-        surf_fill(v, sx, sy, START_BTN_W, 1, START_LINE);
-        surf_fill(v, sx, sy + TASK_BTN_H - 1, START_BTN_W, 1, START_LINE);
-        surf_fill(v, sx, sy, 1, TASK_BTN_H, START_LINE);
-        surf_fill(v, sx + START_BTN_W - 1, sy, 1, TASK_BTN_H, START_LINE);
-        I32 tx = sx + (START_BTN_W - 5 * FONT_WIDTH) / 2;
-        for (; *t; t++, tx += FONT_WIDTH)
-            surf_glyph(v, tx, sy + (TASK_BTN_H - FONT_HEIGHT) / 2, (U32)(U8)*t, START_TEXT, 0, FALSE);
-    }
-    Window* list[WIN_MAX];
-    U32 n = by_id(list);
-    I32 bw = task_btn_w(n);
-    Window* front = top_shown();
-    for (U32 k = 0; k < n; k++) {
-        Window* w = list[k];
-        I32 bx = TASK_X0 + (I32)k * (bw + TASK_GAP) - rx, by = ty + (TASKBAR_H - TASK_BTN_H) / 2;
-        Bool on = !w->minimized && w == front && w->id == g.focus;
-        surf_fill(v, bx, by, bw, TASK_BTN_H, w->minimized ? TASK_MIN_BG : on ? TASK_ON_BG : TASK_BG);
-        const char* t = w->title;
-        I32 tx = bx + 4;
-        for (I32 left = (bw - 8) / FONT_WIDTH; left > 0 && *t; left--, tx += FONT_WIDTH)
-            surf_glyph(v, tx, by + (TASK_BTN_H - FONT_HEIGHT) / 2, font_utf8_next(&t),
-                       w->minimized ? TASK_MIN_TEXT : on ? TASK_ON_TEXT : TASK_TEXT, 0, FALSE);
-    }
-}
-
-static Bool start_at(I32 x, I32 y) {
-    I32 by = usable_h() + (TASKBAR_H - TASK_BTN_H) / 2;
-    return y >= by && y < by + TASK_BTN_H && x >= TASK_GAP && x < TASK_GAP + START_BTN_W;
-}
-
-static Window* task_at(I32 x, I32 y) {
-    if (y < usable_h()) return NULL;
-    Window* list[WIN_MAX];
-    U32 n = by_id(list);
-    I32 bw = task_btn_w(n), by = usable_h() + (TASKBAR_H - TASK_BTN_H) / 2;
-    if (y < by || y >= by + TASK_BTN_H) return NULL;
-    for (U32 k = 0; k < n; k++) {
-        I32 bx = TASK_X0 + (I32)k * (bw + TASK_GAP);
-        if (x >= bx && x < bx + bw) return list[k];
-    }
-    return NULL;
-}
+U32 desktop_windows(Window** out) { return by_id(out); }
 
 // ---- composing -----------------------------------------------------------------
 
@@ -260,6 +217,27 @@ static U0 build_wallpaper(U0) {
     surf_text(&s_wall, cx - (I32)StrLen(WALL_TEXT) * FONT_WIDTH / 2, cy + 40 - FONT_HEIGHT / 2, WALL_TEXT, THEME_BORDER);
 }
 
+// Panel p on view v, whose (0, 0) is the screen's (rx, ry): its contents copied, the corners (if rounded)
+// blended through the frame's corner masks, so what is under them shows.
+static U0 draw_panel(Surface* v, const Window* p, I32 rx, I32 ry) {
+    I32 X = p->x - rx, Y = p->y - ry, W = (I32)p->w, H = (I32)p->h;
+    if (!p->placed || X >= v->w || Y >= v->h || X + W <= 0 || Y + H <= 0) return;
+    const U8* cm = wframe_corners();
+    if (!p->rounded || W < 2 * FRAME_RADIUS || H < 2 * FRAME_RADIUS) { surf_blit(v, X, Y, &p->content); return; }
+    I32 r = FRAME_RADIUS;
+    Surface mid = surf_view(&p->content, 0, r, W, H - 2 * r);   // full rows
+    surf_blit(v, X, Y + r, &mid);
+    Surface top = surf_view(&p->content, r, 0, W - 2 * r, r), bot = surf_view(&p->content, r, H - r, W - 2 * r, r);
+    surf_blit(v, X + r, Y, &top);
+    surf_blit(v, X + r, Y + H - r, &bot);
+    Surface c0 = surf_view(&p->content, 0, 0, r, r), c1 = surf_view(&p->content, W - r, 0, r, r);
+    Surface c2 = surf_view(&p->content, 0, H - r, r, r), c3 = surf_view(&p->content, W - r, H - r, r, r);
+    surf_blit_masked(v, X, Y, &c0, cm, (U32)r);
+    surf_blit_masked(v, X + W - r, Y, &c1, cm + r * r, (U32)r);
+    surf_blit_masked(v, X, Y + H - r, &c2, cm + 2 * r * r, (U32)r);
+    surf_blit_masked(v, X + W - r, Y + H - r, &c3, cm + 3 * r * r, (U32)r);
+}
+
 // Put the screen rectangle (x, y, w, h) together again from the windows.
 static U0 compose(I32 x, I32 y, I32 w, I32 h) {
     DisplayState* d = display_state();
@@ -275,8 +253,9 @@ static U0 compose(I32 x, I32 y, I32 w, I32 h) {
     } else {
         surf_fill(&v, 0, 0, v.w, v.h, THEME_DEEP);
     }
+    for (U32 k = 0; k < PANEL_MAX; k++) if (s_panel[k].used && !s_panel[k].above) draw_panel(&v, &s_panel[k], x, y);
     for (U32 i = 0; i < s_nz; i++) if (!s_win[s_z[i]].minimized) draw_window(&v, &s_win[s_z[i]], x, y);
-    draw_taskbar(&v, x, y);
+    for (U32 k = 0; k < PANEL_MAX; k++) if (s_panel[k].used && s_panel[k].above) draw_panel(&v, &s_panel[k], x, y);
     display_end();
     g.composed_px += (U64)v.w * v.h;
 }
@@ -288,13 +267,19 @@ static U0 compose_frame(I32 x, I32 y, I32 w, I32 h) {
 }
 static U0 compose_window(const Window* w) { compose_frame(w->x, w->y, (I32)w->w, (I32)w->h); }
 static U0 compose_title(const Window* w) { compose(w->x, w->y, (I32)w->w, WIN_BORDER + WIN_TITLE_H); }
-static U0 compose_taskbar(U0) { compose(0, usable_h(), (I32)display_state()->width, TASKBAR_H); }
+// Where a window's contents start, from its top-left corner: below the frame, or at once for a panel.
+static I32 content_dx(const Window* w) { return w->panel ? 0 : WIN_BORDER; }
+static I32 content_dy(const Window* w) { return w->panel ? 0 : WIN_BORDER + WIN_TITLE_H; }
 
-// A window's contents changed: show that part, under whatever covers it.
+// A window's contents changed: show that part, under whatever covers it (nothing while it is minimised:
+// restoring it composes it whole).
 static U0 content_damage(Surface* s, I32 x, I32 y, I32 w, I32 h) {
     const Window* win = (const Window*)s->owner;
-    compose(win->x + WIN_BORDER + x, win->y + WIN_BORDER + WIN_TITLE_H + y, w, h);
+    if (win->minimized) return;
+    compose(win->x + content_dx(win) + x, win->y + content_dy(win) + y, w, h);
 }
+
+static U0 changed(U0) { if (desktop_on_windows) desktop_on_windows(); }
 
 static Bool alloc_content(Window* w) {
     U32* px = (U32*)Malloc((size_t)w->cols * FONT_WIDTH * w->rows * FONT_HEIGHT * 4);
@@ -372,7 +357,7 @@ Bool desktop_resize(U32 id, U32 cols, U32 rows) {
     return TRUE;
 }
 
-// Toggle: fill the screen above the task bar from (0, 0), remembering where the window was; again, back
+// Toggle: fill the work area from its top-left corner, remembering where the window was; again, back
 // to that place and size. FALSE if it cannot resize or the memory is not there: nothing changes then.
 Bool desktop_maximize(U32 id) {
     Window* w = desktop_window(id);
@@ -393,7 +378,7 @@ Bool desktop_maximize(U32 id) {
     max_size(&cols, &rows);
     I32 sx = w->x, sy = w->y;
     U32 sc = w->cols, sr = w->rows;
-    if (!apply_size(w, cols, rows, TRUE, 0, 0)) return FALSE;
+    if (!apply_size(w, cols, rows, TRUE, 0, top_y())) return FALSE;
     w->rx = sx;
     w->ry = sy;
     w->rcols = sc;
@@ -407,27 +392,30 @@ static U0 console_resize(Window* w, const Surface* old) {
 }
 
 U0 desktop_show(Window* w) {
-    if (w && w->used) compose(w->x + WIN_BORDER, w->y + WIN_BORDER + WIN_TITLE_H, w->content.w, w->content.h);
+    if (w && w->used && !w->minimized) compose(w->x + content_dx(w), w->y + content_dy(w), w->content.w, w->content.h);
 }
 
 U0 desktop_show_rect(Window* w, I32 x, I32 y, I32 rw, I32 rh) {
-    if (!w || !w->used) return;
+    if (!w || !w->used || w->minimized) return;
     if (x < 0) { rw += x; x = 0; }
     if (y < 0) { rh += y; y = 0; }
     if (x + rw > w->content.w) rw = w->content.w - x;
     if (y + rh > w->content.h) rh = w->content.h - y;
     if (rw <= 0 || rh <= 0) return;
-    compose(w->x + WIN_BORDER + x, w->y + WIN_BORDER + WIN_TITLE_H + y, rw, rh);
+    compose(w->x + content_dx(w) + x, w->y + content_dy(w) + y, rw, rh);
 }
 
 U0 desktop_set_title(Window* w, const char* title) {
     StrNCpy(w->title, title, WIN_TITLE_MAX);
     w->title[WIN_TITLE_MAX - 1] = '\0';
-    if (!w->used) return;
-    display_begin();
+    if (!w->used || w->panel) return;
     compose_title(w);
-    compose_taskbar();                              // its button shows the title too
-    display_end();
+}
+
+U0 desktop_set_tag(Window* w, const char* tag) {
+    StrNCpy(w->tag, tag, WIN_TAG_MAX);
+    w->tag[WIN_TAG_MAX - 1] = '\0';
+    if (w->used && !w->panel) changed();
 }
 
 Bool desktop_key(U32 key) {
@@ -449,7 +437,6 @@ U0 desktop_front(U32 id) {
     display_begin();
     if (old && old != w) compose_window(old);       // its border and title change colour
     compose_window(w);
-    compose_taskbar();
     display_end();
 }
 
@@ -466,7 +453,6 @@ Bool desktop_minimize(U32 id) {
         if (t) compose_window(t);
     }
     compose_window(w);
-    compose_taskbar();
     display_end();
     return TRUE;
 }
@@ -512,7 +498,7 @@ Window* desktop_new_window(U32 cols, U32 rows, const char* title) {
     w->title[WIN_TITLE_MAX - 1] = '\0';
     U32 k = g.created++ % 8;                        // cascade
     w->x = 120 + 32 * (I32)k;
-    w->y = 80 + 32 * (I32)k;
+    w->y = 80 + 32 * (I32)k;                         // below the top margin: clamp() keeps it there
     clamp(w, &w->x, &w->y);
     SurfaceDamageFn dmg = w->content.damage;        // fill without composing piece by piece
     w->content.damage = NULL;
@@ -521,6 +507,7 @@ Window* desktop_new_window(U32 cols, U32 rows, const char* title) {
     s_z[s_nz++] = (U32)(w - s_win);
     g.count++;
     desktop_front(w->id);
+    changed();
     return w;
 }
 
@@ -544,8 +531,8 @@ Bool desktop_close(U32 id) {
         if (t) compose_window(t);
     }
     compose_frame(ox, oy, ow, oh);
-    compose_taskbar();
     display_end();
+    changed();
     return TRUE;
 }
 
@@ -556,7 +543,7 @@ static U0 layout(U0) {
     Window* con = desktop_window(0);
     if (!d->ready || !con) return;
     U32 cols = g.con_cols, rows = g.con_rows;
-    if (con->maximized) { max_size(&cols, &rows); con->x = con->y = 0; }   // still maximised, for this mode
+    if (con->maximized) { max_size(&cols, &rows); con->x = 0; con->y = top_y(); }   // still maximised, for this mode
     else fit(&cols, &rows);
     if (cols != con->cols || rows != con->rows || !con->content.px) {
         set_size(con, cols, rows);
@@ -567,13 +554,14 @@ static U0 layout(U0) {
         U32 mc, mr;
         max_size(&mc, &mr);
         if (w->maximized && w->id != 0) {           // still maximised: the new screen's size (the console is done above)
-            if (apply_size(w, mc, mr, TRUE, 0, 0)) continue;
+            if (apply_size(w, mc, mr, TRUE, 0, top_y())) continue;
             w->maximized = FALSE;                   // no memory for it: stays as it is, no longer maximised
         }
         clamp(w, &w->x, &w->y);
     }
     g.dragging = g.resizing = FALSE;
     build_wallpaper();
+    if (desktop_on_mode) desktop_on_mode();         // the panels, placed again for this mode
     display_begin();
     terminal_set_area(&con->content, 0, 0, con->cols, con->rows, TRUE);
     compose(0, 0, (I32)d->width, (I32)d->height);
@@ -621,24 +609,96 @@ static Window* window_at(I32 x, I32 y) {
     return NULL;
 }
 
+// The panel above (or below) the windows whose rectangle holds (x, y), the last placed first.
+static Window* panel_at(I32 x, I32 y, Bool above) {
+    for (U32 k = PANEL_MAX; k-- > 0;) {
+        Window* p = &s_panel[k];
+        if (!p->used || !p->placed || p->above != above) continue;
+        if (x >= p->x && y >= p->y && x < p->x + (I32)p->w && y < p->y + (I32)p->h) return p;
+    }
+    return NULL;
+}
+
+// ---- panels ----------------------------------------------------------------------------
+
+Window* desktop_panel(U32 k) { return k < PANEL_MAX && s_panel[k].used ? &s_panel[k] : NULL; }
+
+Window* desktop_new_panel(Bool above, U32 tint, U8 tint_alpha, Bool rounded) {
+    for (U32 k = 0; k < PANEL_MAX; k++) {
+        Window* p = &s_panel[k];
+        if (p->used) continue;
+        MemSet(p, 0, sizeof(*p));
+        p->used = TRUE;
+        p->panel = TRUE;
+        p->above = above;
+        p->rounded = rounded;
+        p->tint = tint;
+        p->tint_alpha = tint_alpha;
+        p->id = 0xFFFFFF00u + k;                    // never a window's id
+        p->paper = tint;
+        return p;
+    }
+    return NULL;
+}
+
+// The ground: the wallpaper under the rectangle (flat THEME_DEEP without one) with the tint blended once.
+static U0 build_ground(Window* p) {
+    DisplayState* d = display_state();
+    Surface* gs = &p->ground;
+    if (s_wall.px && s_wall.w == (I32)d->width && s_wall.h == (I32)d->height) {
+        surf_fill(gs, 0, 0, gs->w, gs->h, THEME_DEEP);   // any part off the screen
+        Surface wv = surf_view(&s_wall, p->x, p->y, gs->w, gs->h);
+        surf_blit(gs, p->x < 0 ? -p->x : 0, p->y < 0 ? -p->y : 0, &wv);
+    } else {
+        surf_fill(gs, 0, 0, gs->w, gs->h, THEME_DEEP);
+    }
+    surf_tint(gs, 0, 0, gs->w, gs->h, p->tint, p->tint_alpha);
+}
+
+Bool desktop_panel_place(Window* p, I32 x, I32 y, U32 w, U32 h) {
+    if (!p || !p->panel || !p->used || w == 0 || h == 0) return FALSE;
+    I32 ox = p->x, oy = p->y, ow = (I32)p->w, oh = (I32)p->h;
+    Bool was = p->placed;
+    if (!was || p->w != w || p->h != h) {
+        U32* a = (U32*)Malloc((size_t)w * h * 4);
+        U32* b = a ? (U32*)Malloc((size_t)w * h * 4) : NULL;
+        if (!b) { if (a) Free(a); return FALSE; }
+        if (p->ground.px) Free(p->ground.px);
+        if (p->content.px) Free(p->content.px);
+        p->ground = (Surface){ a, (I32)w, (I32)h, w, NULL, NULL };
+        p->content = (Surface){ b, (I32)w, (I32)h, w, content_damage, p };
+    }
+    p->x = x;
+    p->y = y;
+    p->w = w;
+    p->h = h;
+    p->cols = w / FONT_WIDTH;
+    p->rows = h / FONT_HEIGHT;
+    p->placed = TRUE;
+    build_ground(p);
+    SurfaceDamageFn dmg = p->content.damage;
+    p->content.damage = NULL;
+    surf_blit(&p->content, 0, 0, &p->ground);
+    p->content.damage = dmg;
+    display_begin();
+    if (was) compose(ox, oy, ow, oh);
+    compose(x, y, (I32)w, (I32)h);
+    display_end();
+    return TRUE;
+}
+
 U0 desktop_pointer(I32 x, I32 y, U32 buttons) {
     Bool left = (buttons & 1) != 0, was = (s_last_buttons & 1) != 0;
     s_last_buttons = buttons;
     if (!g.on) return;
     if (left && !was) {
-        if (y >= usable_h()) {                      // the task bar
-            if (start_at(x, y)) {
-                if (desktop_on_start) desktop_on_start();
-                return;
-            }
-            Window* t = task_at(x, y);
-            if (!t) return;
-            if (t->minimized) desktop_restore(t->id);
-            else if (t == top_shown() && g.focus == t->id) desktop_minimize(t->id);
-            else desktop_front(t->id);
+        Window* p = panel_at(x, y, TRUE);           // above the windows: first
+        Window* w = p ? NULL : window_at(x, y);
+        if (!p && !w) p = panel_at(x, y, FALSE);
+        if (p) {                                    // its program's click; no focus changes
+            if (p->on_click) p->on_click(p, x - p->x, y - p->y, FALSE);
             return;
         }
-        Window* w = window_at(x, y);
         if (!w) return;
         if (w != top() || g.focus != w->id) desktop_front(w->id);
         I32 rx = x - w->x, ry = y - w->y, b = button_at(w, rx, ry);
@@ -839,11 +899,11 @@ static U0 desktop_bench(U0) {
     // read again) with nothing changing. 16 passes with no 100 ms limit. /MUSIC
     // is read first, so its 2 s rescan cannot fall inside them: never counted.
     svc_files_music_scan();
-    U64 r0 = dd_repaints, p0 = g.composed_px;
+    U64 r0 = dd_repaints + dd_panel_repaints, p0 = g.composed_px;
     t0 = instret();
     for (U32 i = 0; i < 16; i++) dd_poll_now();
     U64 ti = (instret() - t0) / 16;
-    U64 rep = dd_repaints - r0, pxc = g.composed_px - p0;
+    U64 rep = dd_repaints + dd_panel_repaints - r0, pxc = g.composed_px - p0;
     // One drag step: the console window moved 16 pixels (right, or left when that would leave the screen)
     // and put back, as a drag does it: desktop_move composes the old and the new rectangle (and their
     // shadows). Only the move is counted; the way back is not.
@@ -911,7 +971,7 @@ static U0 desktop_help(U0) {
     kprintf("    desktop [status]   desktop on   desktop off   desktop move <x> <y>   desktop bench   desktop heap\n");
     kprintf("    window [list]   window new <cols> <rows> <title>   window text <id> <col> <row> <rrggbb> <text>\n");
     kprintf("    window front <id>   window move <id> <x> <y>   window size <id> <cols> <rows>   window close <id>\n");
-    kprintf("    window min <id>   window restore <id>   window maximize <id>   (or the task bar along the bottom)\n");
+    kprintf("    window min <id>   window restore <id>   window maximize <id>   (or the dock along the bottom)\n");
 }
 
 static const ShellExtension s_desktop_shell = { desktop_run, desktop_help, NULL, NULL };
