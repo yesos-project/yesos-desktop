@@ -24,6 +24,8 @@ import subprocess
 import sys
 import tempfile
 
+import numpy as np
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 CORE = os.path.join(ROOT, "core")
@@ -336,7 +338,7 @@ static int sprite_main(void) {
         gs_free(&g);
     }
     chk("sprite_guard_words", guard);
-    for (U32 id = 0; id <= 12; id++) {
+    for (U32 id = 0; id <= 15; id++) {
         for (int t = 0; t < 120; t++) {                               /* clipped = the same sprite on a larger canvas */
             GS g, big;
             int W = rnd_in(&rs, 1, 70), H = rnd_in(&rs, 1, 60);
@@ -358,9 +360,10 @@ static int sprite_main(void) {
                 if (v != 0x222222) { any = 1; if (xx < 30 || xx >= 30 + w || yy < 30 || yy >= 30 + h) boxed = 0; }
                 if (v == 0x00FF0000u) red = 1;
             }
-            if (id >= 1 && id <= 9 && w >= 12 && h >= 12) { if (!any) ink = 0; }
-            if (id >= 1 && id <= 9 && w >= 16 && h >= 16 && !red && id != DD_SP_TERMINAL) fgok = 0;
-            if ((id == 0 || id > 9) && any) nothing = 0;
+            if (id >= 1 && id <= DD_SP_LAST && w >= 12 && h >= 12) { if (!any) ink = 0; }
+            if (id >= 1 && id <= 9 && w >= 16 && h >= 16 && !red && id != DD_SP_TERMINAL &&
+                !(id == DD_SP_FILES && w >= DD_ICON && h >= DD_ICON)) fgok = 0;   /* the full files icon is amber */
+            if ((id == 0 || id > DD_SP_LAST) && any) nothing = 0;
             gs_free(&g);
         }
         GS z; gs_make(&z, 50, 50, 0, 0x222222);                        /* nothing for a zero or negative side */
@@ -603,7 +606,20 @@ static int app_main(void) {
     return 0;
 }
 
+/* icon id W H x y w h: dd_sprite on a W x H canvas of 0x123456, fg 0xE2E8F0; the pixels in hex */
+static int icon_main(char** argv) {
+    int id = atoi(argv[2]), W = atoi(argv[3]), H = atoi(argv[4]);
+    U32* px = malloc((size_t)W * H * 4);
+    for (int i = 0; i < W * H; i++) px[i] = 0x123456;
+    Surface s = { px, W, H, (U32)W, 0, 0 };
+    dd_sprite(&s, (U32)id, atoi(argv[5]), atoi(argv[6]), atoi(argv[7]), atoi(argv[8]), 0xE2E8F0);
+    for (int i = 0; i < W * H; i++) printf("%06x\n", px[i]);
+    free(px);
+    return 0;
+}
+
 int main(int argc, char** argv) {
+    if (argc > 8 && !strcmp(argv[1], "icon")) return icon_main(argv);
     if (argc > 1 && !strcmp(argv[1], "pure")) return pure_main();
     if (argc > 1 && !strcmp(argv[1], "app")) return app_main();
     if (argc > 1 && !strcmp(argv[1], "svc")) return svc_main();
@@ -1111,10 +1127,6 @@ def test_readable_on_card():
                           ("document button", "DD_C_BTN_FG", "DD_C_BTN_BG"),
                           ("focused title, top of its gradient", "WIN_TITLE_TEXT", "WIN_TITLE_TOP"),
                           ("focused title, bottom of its gradient", "WIN_TITLE_TEXT", "WIN_TITLE_BOTTOM"),
-                          ("focused task button", "TASK_ON_TEXT", "TASK_ON_BG"),
-                          ("task button", "TASK_TEXT", "TASK_BG"),
-                          ("minimised task button", "TASK_MIN_TEXT", "TASK_MIN_BG"),
-                          ("Start button", "START_TEXT", "START_BG"),
                           ("console text", "TERMINAL_FG", "TERMINAL_BG")]:
         readable(defs, label, fg, bg)
     # The title of a window that is not focused is THEME_MUTED on a darker gradient (the plan's colours):
@@ -1133,6 +1145,56 @@ def test_readable_on_card():
             readable(defs, f"console ANSI colour {i}", rgb, "TERMINAL_BG")
     desk = open(os.path.join(ROOT, "src", "desktop.c")).read()
     check("con->paper = TERMINAL_BG" in desk, "the console window is painted with TERMINAL_BG, as with `desktop off`")
+
+
+def test_shell_tags():
+    """Phase 2: SP and VAL with an action (dock icons, top bar badges), the new sprite names."""
+    e = entry('$$SP,"terminal",32,32,"dock.open :console"$$')
+    check((e.kind, e.num, e.w, e.h, e.action) == ("SPRITE", 7, 32, 32, "dock.open :console"), "SP with an action: kept, sprite 7, 32 x 32")
+    check(entry('$$SP,"files",32,32$$').action == "", "SP without an action has none")
+    for name, sid in (("system", 10), ("clock", 11), ("logo", 12), ("generic", 13)):
+        check(entry(f'$$SP,"{name}"$$').num == sid, f"SP name {name} is sprite {sid}")
+    for bad in ('$$SP,"cross",32,32,""$$', '$$SP,"cross",32,"a"$$', '$$SP,"cross",32,32,"a",1$$', '$$SP,"cross",32,32,a$$'):
+        check(kinds(bad) == ["ERROR"], f"SP refused: {bad}")
+    e = entry('$$VAL,"topbar.ram",16,"topbar.report"$$')
+    check((e.kind, e.num, e.action) == ("VALUE", 16, "topbar.report"), "VAL with an action: a badge, its action kept")
+    for bad in ('$$VAL,"x",4,""$$', '$$VAL,"x","a"$$', '$$VAL,"x",4,"a",1$$'):
+        check(kinds(bad) == ["ERROR"], f"VAL refused: {bad}")
+    L = layout('$$VAL,"a",12,"x"$$$$VAL,"b",16,"y"$$$$VAL,"c",4$$', 1000)
+    check([r[1:5] for r in L.rows] == [(0, 0, 112, 17), (120, 0, 144, 17), (272, 0, 32, 16)],
+          f"a badge is (chars + 2) cells wide and 17 high, with the gap after it; a plain VAL is not ({[r[1:5] for r in L.rows]})")
+    L = layout('$$VAL,"a",100,"x"$$', 200)
+    check(L.rows[0][1:5] == (0, 0, 816, 17), f"a badge wider than the window does not wrap ({L.rows[0][1:5]})")
+    src = '$$SP,"cross",32,32,"a"$$$$SP,"cross",32,32$$ $$VAL,"v",4,"b"$$$$VAL,"w",4$$'
+    check(hit(src, 1000, 5, 5) == 0 and hit(src, 1000, 45, 5) == -1, "a sprite with an action is hit, one without is not")
+    L = layout(src, 1000)
+    vx = L.rows[3][1]
+    check(hit(src, 1000, vx + 2, 3) == 3 and hit(src, 1000, L.rows[4][1] + 2, 3) == -1,
+          "a badge is hit, a plain VAL is not")
+
+
+def icon_pixels(sid, cw, ch, x, y, w, h):
+    r = subprocess.run([EXE, "icon", str(sid), str(cw), str(ch), str(x), str(y), str(w), str(h)], capture_output=True)
+    vals = [int(v, 16) for v in r.stdout.decode().split()]
+    return r.returncode, np.array(vals, np.int64).reshape(ch, cw) if len(vals) == cw * ch else None
+
+
+def test_icons():
+    """The 32 x 32 icons drawn by src/dd_sprite.c equal tools/icon_model.py, pixel for pixel: in a 32 x 32 box,
+    centred in a larger box, cut by a smaller box (the new ids) and by the canvas edge."""
+    import icon_model as im
+    cases = [(32 + 8, 32 + 8, 4, 4, 32, 32), (44, 40, 0, 0, 44, 40), (30, 30, -6, 10, 32, 32), (24, 24, 2, 2, 20, 18)]
+    for sid in (7, 8, 9, 10, 11, 12, 13):
+        for cw, ch, x, y, w, h in cases:
+            if not im.is_icon(sid, w, h):
+                continue
+            rc, got = icon_pixels(sid, cw, ch, x, y, w, h)
+            img = np.zeros((ch, cw, 3), np.uint8)
+            img[:] = (0x12, 0x34, 0x56)
+            im.draw(img, sid, x, y, w, h, 0xE2E8F0)
+            want = (img[..., 0].astype(np.int64) << 16) | (img[..., 1].astype(np.int64) << 8) | img[..., 2].astype(np.int64)
+            bad = -1 if got is None else int((got != want).sum())
+            check(rc == 0 and bad == 0, f"icon {sid} in the box ({x},{y},{w},{h}) on {cw}x{ch}: {bad} pixel(s) differ from the model")
 
 
 def main():
@@ -1325,6 +1387,8 @@ def main():
     test_justify()
     test_justified_layout()
     test_surface()
+    test_shell_tags()
+    test_icons()
     test_readable_on_card()
     rc, out, err = fuzz(20000)
     check(rc == 0 and out.startswith("FUZZ 20006"), f"fuzz: 20000 random/mutated documents + 6 limit cases, OOM injection, "

@@ -41,6 +41,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "core", "tools"))
 import test_input as ti  # noqa: E402
 import test_window as tw  # noqa: E402
+import icon_model  # noqa: E402
 import redsea_injector  # noqa: E402
 
 harness = ti.harness
@@ -71,7 +72,7 @@ def compare(got, want, label):
 
 # ---- the model: a document, its layout, its picture ------------------------------------------
 
-SPRITE_IDS = {"cross": 1, "torus": 2, "terminal": 7, "files": 8, "audio": 9}
+SPRITE_IDS = {"cross": 1, "torus": 2, "terminal": 7, "files": 8, "audio": 9, "system": 10, "clock": 11, "logo": 12, "generic": 13}
 CHECK_ON, CHECK_OFF, TREE_OPEN, TREE_SHUT = 3, 4, 5, 6
 
 
@@ -367,8 +368,11 @@ YELLOW, WHITE_, NODE, SCREEN, PHOSPHOR = 0xFFFF55, 0xFFFFFF, 0x2AA6C8, 0x030D1A,
 
 
 def sprite(img, sid, x, y, w, h, fg):
-    """dd_sprite, from the shapes described in src/dd_sprite.c."""
-    if sid < 1 or sid > 9 or w < 1 or h < 1:
+    """dd_sprite, from the shapes described in src/dd_sprite.c (the 32 x 32 icons: tools/icon_model.py)."""
+    if sid < 1 or sid > 13 or w < 1 or h < 1:
+        return
+    if icon_model.is_icon(sid, w, h):
+        icon_model.draw(img, sid, x, y, w, h, fg)
         return
     p = Pen(img, x, y, min(w, 4096), min(h, 4096), fg)
     W, H = p.W, p.H

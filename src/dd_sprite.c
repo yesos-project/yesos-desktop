@@ -15,6 +15,7 @@
 // ============================================================================
 
 #include "doldoc.h"
+#include "theme.h"
 
 #define SP_MAX      4096                // longest side taken
 #define SP_YELLOW   0x00FFFF55          // the halo
@@ -68,6 +69,109 @@ static U0 curve(Pen* p, I32 x0, I32 y0, I32 x1, I32 y1, I32 x2, I32 y2, I32 x3, 
         line(p, px, py, sx, sy, c);
         px = sx; py = sy;
     }
+}
+
+// ---- the 32 x 32 icons (the reference's, drawn afresh with the surface primitives) ---------------
+
+// The part (x, y, w, h) of the pen's box as a view of the surface, and where (x, y) is in that view
+// (0, or negative when the surface cuts it).
+static Surface sub(Pen* p, I32 x, I32 y, I32 w, I32 h, I32* sx, I32* sy) {
+    I32 X = x + p->ox, Y = y + p->oy;
+    *sx = X < 0 ? X : 0;
+    *sy = Y < 0 ? Y : 0;
+    return surf_view(p->v, X, Y, w, h);
+}
+
+static U0 grad(Pen* p, I32 x, I32 y, I32 w, I32 h, U32 top, U32 bottom) {
+    surf_gradient_v(p->v, x + p->ox, y + p->oy, w, h, top, bottom);
+}
+
+static U0 disc(Pen* p, I32 cx, I32 cy, I32 r, U32 c) { surf_circle(p->v, cx + p->ox, cy + p->oy, r, c); }
+
+static U0 shade(Pen* p, I32 x, I32 y, I32 w, I32 h, U32 c, U8 a) { surf_tint(p->v, x + p->ox, y + p->oy, w, h, c, a); }
+
+// A CRT: a bordered screen with a gradient, a ">_" prompt in the accent, a stand.
+static U0 ic_terminal(Pen* p) {
+    fill(p, 1, 3, 30, 24, THEME_BORDER);
+    grad(p, 2, 4, 28, 22, THEME_DEEP, THEME_CARD);
+    for (I32 d = 0; d < 2; d++) {
+        line(p, 6 + d, 9, 10 + d, 13, THEME_ACCENT);
+        line(p, 10 + d, 13, 6 + d, 17, THEME_ACCENT);
+    }
+    fill(p, 14, 16, 8, 2, THEME_ACCENT);
+    fill(p, 12, 27, 8, 2, THEME_BORDER);
+    fill(p, 9, 29, 14, 1, THEME_BORDER);
+}
+
+// A folder: the back and its tab darkened, the front flap in amber with a light edge.
+static U0 ic_files(Pen* p) {
+    fill(p, 3, 6, 11, 4, THEME_AMBER);
+    fill(p, 3, 9, 26, 18, THEME_AMBER);
+    shade(p, 3, 6, 26, 21, THEME_DEEP, 90);
+    fill(p, 3, 12, 26, 15, THEME_AMBER);
+    shade(p, 3, 12, 26, 1, 0xFFFFFF, 70);
+}
+
+// A speaker and two sound waves (circles cut to their right-hand part).
+static U0 ic_audio(Pen* p) {
+    fill(p, 4, 12, 6, 8, p->fg);
+    for (I32 c = 0; c < 8; c++) {
+        I32 top = 12 - c * 6 / 7, bot = 20 + c * 6 / 7;
+        fill(p, 10 + c, top, 1, bot - top, p->fg);
+    }
+    I32 sx, sy;
+    Surface w = sub(p, 20, 2, 12, 28, &sx, &sy);
+    surf_ring(&w, 14 - 20 + sx, 16 - 2 + sy, 7, THEME_ACCENT, 255);
+    surf_ring(&w, 14 - 20 + sx, 16 - 2 + sy, 11, THEME_ACCENT, 255);
+}
+
+// A chip: a raised square in a border, four pins a side, an accent core.
+static U0 ic_system(Pen* p) {
+    fill(p, 8, 8, 16, 16, THEME_BORDER);
+    fill(p, 9, 9, 14, 14, THEME_RAISED);
+    for (I32 i = 0; i < 4; i++) {
+        I32 q = 10 + 4 * i;
+        fill(p, q, 4, 2, 4, p->fg);
+        fill(p, q, 24, 2, 4, p->fg);
+        fill(p, 4, q, 4, 2, p->fg);
+        fill(p, 24, q, 4, 2, p->fg);
+    }
+    disc(p, 16, 16, 4, THEME_ACCENT);
+}
+
+// A clock face: a ring, four ticks, two hands, an accent hub. A picture, not the time.
+static U0 ic_clock(Pen* p) {
+    disc(p, 16, 16, 14, THEME_BORDER);
+    disc(p, 16, 16, 12, THEME_CARD);
+    fill(p, 15, 5, 2, 3, p->fg);
+    fill(p, 15, 24, 2, 3, p->fg);
+    fill(p, 5, 15, 3, 2, p->fg);
+    fill(p, 24, 15, 3, 2, p->fg);
+    line(p, 16, 16, 16, 7, p->fg);
+    line(p, 16, 16, 22, 12, p->fg);
+    disc(p, 16, 16, 2, THEME_ACCENT);
+}
+
+// YesOS: a Y, three pixels thick, cut out of an accent disc.
+static U0 ic_logo(Pen* p) {
+    disc(p, 16, 16, 14, THEME_ACCENT);
+    for (I32 d = -1; d <= 1; d++) {
+        line(p, 10 + d, 8, 16 + d, 16, THEME_DEEP);
+        line(p, 22 + d, 8, 16 + d, 16, THEME_DEEP);
+    }
+    fill(p, 15, 16, 3, 9, THEME_DEEP);
+}
+
+// Any window: a frame, a title bar with two buttons, three lines of text.
+static U0 ic_generic(Pen* p) {
+    fill(p, 3, 5, 26, 22, THEME_BORDER);
+    fill(p, 4, 6, 24, 20, THEME_CARD);
+    grad(p, 4, 6, 24, 5, THEME_RAISED, THEME_CARD);
+    fill(p, 22, 8, 2, 2, THEME_AMBER);
+    fill(p, 25, 8, 2, 2, THEME_RUBY);
+    fill(p, 7, 14, 14, 1, THEME_MUTED);
+    fill(p, 7, 18, 18, 1, THEME_MUTED);
+    fill(p, 7, 22, 10, 1, THEME_MUTED);
 }
 
 // The lab's temple cross: a halo, a beam, a crossbar, a star.
@@ -150,7 +254,7 @@ static U0 sp_audio(Pen* p) {
 }
 
 U0 dd_sprite(Surface* s, U32 id, I32 x, I32 y, I32 w, I32 h, U32 fg) {
-    if (!s || !s->px || id < DD_SP_CROSS || id > DD_SP_AUDIO || w < 1 || h < 1) return;
+    if (!s || !s->px || id < DD_SP_CROSS || id > DD_SP_LAST || w < 1 || h < 1) return;
     if (w > SP_MAX) w = SP_MAX;
     if (h > SP_MAX) h = SP_MAX;
     I64 x0 = x < 0 ? 0 : x, y0 = y < 0 ? 0 : y;                   // the box cut to the surface
@@ -160,6 +264,23 @@ U0 dd_sprite(Surface* s, U32 id, I32 x, I32 y, I32 w, I32 h, U32 fg) {
     if (x1 <= x0 || y1 <= y0) return;
     Surface v = surf_view(s, (I32)x0, (I32)y0, (I32)(x1 - x0), (I32)(y1 - y0));
     Pen p = { &v, (I32)((I64)x - x0), (I32)((I64)y - y0), w, h, fg };
+    Bool icon = id >= DD_SP_SYSTEM || ((id == DD_SP_TERMINAL || id == DD_SP_FILES || id == DD_SP_AUDIO) && w >= DD_ICON && h >= DD_ICON);
+    if (icon) {                                                    // the 32 x 32 picture, centred in the box
+        p.ox += w >= DD_ICON ? (w - DD_ICON) / 2 : -((DD_ICON - w) / 2);
+        p.oy += h >= DD_ICON ? (h - DD_ICON) / 2 : -((DD_ICON - h) / 2);
+        p.W = p.H = DD_ICON;
+        switch (id) {
+        case DD_SP_TERMINAL: ic_terminal(&p); break;
+        case DD_SP_FILES:    ic_files(&p); break;
+        case DD_SP_AUDIO:    ic_audio(&p); break;
+        case DD_SP_SYSTEM:   ic_system(&p); break;
+        case DD_SP_CLOCK:    ic_clock(&p); break;
+        case DD_SP_LOGO:     ic_logo(&p); break;
+        default:             ic_generic(&p); break;
+        }
+        if (s->damage) s->damage(s, (I32)x0, (I32)y0, (I32)(x1 - x0), (I32)(y1 - y0));
+        return;
+    }
     switch (id) {
     case DD_SP_CROSS:     sp_cross(&p); break;
     case DD_SP_TORUS:     sp_torus(&p); break;
