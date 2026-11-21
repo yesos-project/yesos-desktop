@@ -149,7 +149,9 @@ def main():
         m = vm.send("display", 2)
         check("1280x720, 32 bpp, pitch 1280" in vm.since(m), "display status reports the mode")
         # The console is on the screen (tools/test_input.py checks it); this test
-        # draws on its own, so the terminal is switched off first.
+        # draws on its own, so the desktop (whose top bar's badges change by themselves) and the terminal
+        # are switched off first.
+        vm.send("desktop off", 1.5)
         m = vm.send("term off", 1)
         check("[TERM] off" in vm.since(m), "on-screen terminal switched off")
         vm.send("display clear", 2)

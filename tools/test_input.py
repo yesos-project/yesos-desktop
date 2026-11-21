@@ -20,6 +20,8 @@ import os
 import re
 import shutil
 import socket
+import struct
+import subprocess
 import sys
 import tempfile
 import time
@@ -35,6 +37,33 @@ import gen_font  # noqa: E402
 failures = []
 W, H = 1280, 720
 FONT = gen_font.load()
+
+# What the shell's panels show (include/shellbar.h, ShellProbe): read from the guest's memory through QMP
+# pmemsave at every screendump, so the models draw the values the kernel measured and painted.
+PROBE = None
+PROBE_SIZE = 256
+_probe_addr = None
+
+
+class Probe:
+    def __init__(self, data):
+        self.magic, self.seq = struct.unpack_from("<II", data, 0)
+        self.vals = [data[8 + 40 * i:8 + 40 * (i + 1)].split(b"\0")[0].decode("latin-1") for i in range(4)]
+        self.ndock, self.sep = struct.unpack_from("<Ii", data, 168)
+        self.sprite = list(data[176:176 + self.ndock])
+        self.run = list(data[216:216 + self.ndock])
+
+    def __repr__(self):
+        return f"Probe(vals={self.vals}, dock={list(zip(self.sprite, self.run))}, sep={self.sep})"
+
+
+def probe_addr():
+    global _probe_addr
+    if _probe_addr is None:
+        out = subprocess.run(["nm", harness.KERNEL], capture_output=True, text=True).stdout
+        m = re.search(r"^([0-9a-f]+) [BbDdSs] topbar_probe$", out, re.M)
+        _probe_addr = int(m.group(1), 16) if m else 0
+    return _probe_addr
 
 
 def check(cond, label):
@@ -102,12 +131,29 @@ class InputYesOS(harness.YesOS):
     def button(self, name, down):
         self.events({"type": "btn", "data": {"down": down, "button": name}})
 
+    def read_probe(self):
+        a = probe_addr()
+        if not a:
+            return None
+        path = self.qmp_path + ".probe"
+        self.qmp("pmemsave", val=a, size=PROBE_SIZE, filename=path)
+        p = Probe(open(path, "rb").read())
+        return p if p.magic == 0x53484C50 else None
+
     def screendump(self, path):
+        """The screen, and in PROBE what the panels showed then (read before and after; again if it changed)."""
+        global PROBE
         if os.path.exists(path):
             os.remove(path)
         time.sleep(0.5)
-        self.qmp("screendump", filename=path)
-        return read_ppm(path)
+        for _ in range(5):
+            p0 = self.read_probe()
+            self.qmp("screendump", filename=path)
+            img = read_ppm(path)
+            PROBE = self.read_probe()
+            if p0 is None or PROBE is None or p0.seq == PROBE.seq:
+                break
+        return img
 
 
 def read_ppm(path):
@@ -337,9 +383,9 @@ def main():
         out = vm.output()
         check("[ OK ] INPUT            : virtio-input, 1 keyboard(s), 1 pointer(s), layout us" in out,
               "boot summary: one keyboard and one pointer")
-        # 100x39: 40 rows wanted, 39 fit above the task bar under the 26-pixel title bar (test_window ROWS)
-        check("[ OK ] TERMINAL         : console on the screen, 100x39 characters" in out,
-              "boot summary: console on the screen, 100x39 (in the desktop's window)")
+        # 100x36: 40 rows wanted, 36 fit in the work area under the 26-pixel title bar (test_window ROWS)
+        check("[ OK ] TERMINAL         : console on the screen, 100x36 characters" in out,
+              "boot summary: console on the screen, 100x36 (in the desktop's window)")
         res = status(vm)
         check("QEMU Virtio Keyboard, keyboard" in res and "QEMU Virtio Tablet, tablet" in res,
               "input status names both devices")
@@ -450,6 +496,7 @@ def main():
         check(", wheel 2" in res, f"wheel: 3 up, 1 down -> {re.search(r'wheel -?[0-9]+', res).group(0) if re.search(r'wheel -?[0-9]+', res) else '?'}")
 
         # ---- the pointer on the screen ----
+        vm.send("desktop off", 1.5)                                 # the panels' badges compose nothing then
         vm.send("term off", 1)
         vm.send("display clear 336699", 1.5)
         for (vx, vy), label in (((16384, 16384), "pointer drawn over the picture"),

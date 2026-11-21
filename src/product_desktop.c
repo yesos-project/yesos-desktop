@@ -17,10 +17,16 @@
 #include "doldoc.h"
 #include "svc.h"
 #include "launcher.h"
+#include "shellbar.h"
 
 const char* const PRODUCT_NAME = "YesOS Desktop";
 
 U0 product_early_init(U0) {
+}
+
+static U0 on_mode(U0) {
+    topbar_place();
+    dock_rebuild();
 }
 
 U0 product_init(U0) {
@@ -30,7 +36,9 @@ U0 product_init(U0) {
     display_shell_register();
     terminal_init();
     terminal_shell_register();
+    desktop_set_margins(TOPBAR_H, DOCK_STRIP);   // the top bar's strip and the dock's
     desktop_init();
+    if (desktop_window(0)) desktop_set_tag(desktop_window(0), ":console");   // the dock's Console icon
     desktop_shell_register();
     files_shell_register();
     svc_init();
@@ -41,6 +49,11 @@ U0 product_init(U0) {
     launcher_init();
     launcher_seed();                    // /APPS on the first boot (the disk is mounted by now)
     launcher_scan();                    // and the first report of what is there
+    topbar_init();                      // the shell: top bar and dock, panels over the windows
+    dock_init();
+    desktop_on_windows = dock_rebuild;
+    desktop_on_mode = on_mode;
+    launcher_on_scan = dock_rebuild;
     input_init();
     input_shell_register();
 }
