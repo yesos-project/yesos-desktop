@@ -127,13 +127,14 @@ is measured today: see the
   wallpaper tinted once with the card colour (alpha 200 of 255) and kept in their own surface, so
   composing them is a copy. Their contents are DolDoc documents, so they use the same live elements as
   any document: polled at 10 Hz, a changing value repaints only its own box.
-  - The **top bar**, 28 pixels high across the screen: the **YesOS** button (opens the start menu, brings
-    it to the front if it is covered or minimised, closes it if it is the focused window), the focused window's title, then at the right three badges, each a `$$VAL$$` in an outlined
-    pill: `Up 1h 05m` (the uptime in whole minutes), `Heap 6/128 MiB` (the kernel heap in use, rounded
-    to MiB, over the heap's size: the ceiling of every allocation, not the RAM) and `Audio stopped` (the
-    audio service's state, or `Audio off`
-    with no HD Audio). A click on the uptime or heap badge prints the figures on the console and brings
-    it to the front; the audio badge opens or raises the first app with the audio sprite.
+  - The **top bar**, 28 pixels high across the screen: the **YesOS** button (opens the start menu,
+    brings it to the front if it is covered or minimised, closes it if it is the focused window), the
+    focused window's title, then at the right three badges, each a `$$VAL$$` in an outlined pill:
+    `Up 1h 05m` (the uptime in whole minutes), `Heap 6/128 MiB` (the kernel heap in use, rounded to MiB,
+    over the heap's size: the ceiling of every allocation, not the RAM) and `Audio stopped` (the audio
+    service's state, or `Audio off` with no HD Audio). The title is cut to the room left by the
+    badges (36 characters at most); with no room for the YesOS button the left part is not shown. A click on the uptime or heap badge prints the figures on the console and
+    brings it to the front; the audio badge opens or raises the first app with the audio sprite.
   - The **dock**, centred 8 pixels above the bottom, 48 pixels high with rounded corners: one 32x32
     icon per entry of the start menu, in its order (Console, Files, then the apps of `/APPS`), and,
     after a separator, a generic icon for each window that has none (a document opened with `doc

@@ -303,11 +303,24 @@ def tb_ground(wall, x, y, w, h, alpha):
     return tsh.blend(wall[y:y + h, x:x + w].copy(), CARD, alpha)
 
 
+def tb_title_chars(w):
+    """The title's characters at screen width w: those that fit after the button (at most TITLE_CHARS);
+    None when the left panel has no room for the button and is not placed."""
+    lw = w - min(tb_right_w(), w)
+    if lw < 2 * TB_PADX + 56:
+        return None
+    return max(0, min(TITLE_CHARS, (lw - TB_PADX - 56 - 8 - TB_PADX) // 8))
+
+
 def topbar(surf, wall, w, title, probe):
-    """src/topbar.c: the left panel (the YesOS button, the focused window's title) and the right one (the
-    badges, the probe's texts centred in their pills), a line of TB_LINE along the bottom of both."""
+    """src/topbar.c: the left panel (the YesOS button, the focused window's title cut to the room left) and
+    the right one (the badges, the probe's texts centred in their pills), a line of TB_LINE along the bottom
+    of both. Narrower than the badges and the button: no left panel."""
     rw = tb_right_w()
-    left = tb_ground(wall, 0, 0, w - rw, TOP, TB_ALPHA)
+    tc = tb_title_chars(w)
+    if tc is None:
+        rw = min(rw, w)
+    left = tb_ground(wall, 0, 0, max(w - rw, 80), TOP, TB_ALPHA)   # drawn but not used when not placed
     bx, by = TB_PADX, TB_PADY_L                     # BT: (5 + 2) cells x 20, bevelled
     fill(left, bx, by, 56, 20, RAISED)
     fill(left, bx, by, 56, 1, BORDER)
@@ -316,7 +329,7 @@ def topbar(surf, wall, w, title, probe):
     fill(left, bx + 55, by, 1, 20, BG)
     for i, ch in enumerate("YesOS"):
         put_glyph_p(left, bx + 8 + 8 * i, by + 2, ord(ch), TEXT)
-    for i, ch in enumerate(title[:TITLE_CHARS]):
+    for i, ch in enumerate(title[:tc or 0]):
         put_glyph_p(left, bx + 56 + 8 + 8 * i, by, ord(ch), TEXT)
     left[TOP - 1, :] = TB_LINE
     right = tb_ground(wall, w - rw, 0, rw, TOP, TB_ALPHA)
@@ -329,7 +342,8 @@ def topbar(surf, wall, w, title, probe):
             put_glyph_p(right, x + 8 + (chars - len(v)) * 4 + 8 * i, TB_PADY_R, ord(ch), TEXT)
         x += bw + 8
     right[TOP - 1, :] = TB_LINE
-    surf[0:TOP, 0:w - rw] = left
+    if tc is not None:
+        surf[0:TOP, 0:w - rw] = left[:, :w - rw]
     surf[0:TOP, w - rw:w] = right
 
 

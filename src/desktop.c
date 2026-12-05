@@ -687,6 +687,14 @@ Bool desktop_panel_place(Window* p, I32 x, I32 y, U32 w, U32 h) {
     return TRUE;
 }
 
+U0 desktop_panel_hide(Window* p) {
+    if (!p || !p->panel || !p->used || !p->placed) return;
+    p->placed = FALSE;                              // its surfaces stay, freed when it is placed again
+    display_begin();
+    compose(p->x, p->y, (I32)p->w, (I32)p->h);
+    display_end();
+}
+
 U0 desktop_pointer(I32 x, I32 y, U32 buttons) {
     Bool left = (buttons & 1) != 0, was = (s_last_buttons & 1) != 0;
     s_last_buttons = buttons;

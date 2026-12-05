@@ -21,6 +21,8 @@ icons read from the kernel's ShellProbe at every screendump):
   front and closes it only when it is the focused front window;
 - the uptime and heap badges print the figures on the console and bring it forward; the audio badge
   raises the app with the audio sprite.
+- narrow modes (640x480, 464x320): the title is cut to the room left after the button, never wrapped;
+  with no room for the button the left panel is not placed; the top bar pixel for pixel;
 - overflow: a disk with more apps than the dock holds (a freshly formatted one, so no defaults are
   seeded): the apps that do not run are cut from the end, a running app past the cut keeps its icon, and
   a minimised generic window keeps its icon and is restored from it.
@@ -378,6 +380,36 @@ def main():
             time.sleep(70 - up)
             truth_uptime(vm, "after a minute")
         truth_heap(vm, "at the end")
+
+        # narrow modes: the title is cut to the room left after the button, never wrapped; no room for the
+        # button: no left panel at all
+        long_title = "A window whose title is 39 characters x"
+        m = vm.send(f"window new 20 4 {long_title}", 1.5)
+        r = re.search(r"\[WINDOW\] (\d+)", vm.since(m))
+        lid = int(r.group(1)) if r else -1
+        for mw, mh in ((640, 480), (464, 320)):
+            m = vm.send(f"display mode {mw} {mh}", 3)
+            check(f"mode {mw}x{mh}" in vm.since(m), f"display mode {mw}x{mh}")
+            vm.send(f"window front {lid}", 1.5)
+            s.point(mw // 2, mh // 2)
+            tc = tw.tb_title_chars(mw)
+            got = vm.screendump(shot)
+            p = ti.PROBE
+            want_title = long_title[:tc] if tc is not None else ""
+            check(p is not None and p.vals[0] == want_title,
+                  f"{mw}x{mh}: the title shown is {want_title!r} ({tc} characters; {p.vals[0] if p else None!r})")
+            surf = tw.pack(tw.wallpaper(mw, mh))
+            tw.panels(surf, mw, mh, [Named(lid, long_title)], lid)
+            want = tw.unpack(surf)
+            if tc is not None:
+                compare(got[:tw.TOP], want[:tw.TOP], f"{mw}x{mh}: the top bar pixel for pixel")
+            else:                                            # the windows' shadows reach up to y = TOP - S
+                lw = mw - tw.tb_right_w()
+                compare(got[:tw.TOP, lw:], want[:tw.TOP, lw:], f"{mw}x{mh}: the badges' panel pixel for pixel")
+                compare(got[:tw.TOP - tw.S, :lw], tw.wallpaper(mw, mh)[:tw.TOP - tw.S, :lw],
+                        f"{mw}x{mh}: no left panel: the wallpaper left of the badges")
+        vm.send("display mode 1280 720", 3)
+        vm.send(f"window close {lid}", 1.5)
         check("FATAL" not in vm.output() and "RISC-V EXCEPTION" not in vm.output(), "no kernel faults")
     finally:
         vm.stop()

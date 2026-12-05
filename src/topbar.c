@@ -18,8 +18,15 @@
 
 volatile ShellProbe topbar_probe;
 
-static const char s_left_src[] =
-    "$$BT,\"YesOS\",\"topbar.start\"$$$$VAL,\"topbar.title\",36$$";
+// The left panel's document is made for the width it gets: the title's VAL reserves the characters that
+// fit after the button (at most TITLE_CHARS), so it never wraps; none fit: no title; no room for the
+// button: the panel is not placed.
+#define TITLE_CHARS  36
+#define BUTTON_W     ((5 + 2) * 8)                  // BT "YesOS": the label and a cell each side
+#define TITLE_X      (TOPBAR_PADX + BUTTON_W + 8)   // the gap after a button
+#define LEFT_MIN     (2 * TOPBAR_PADX + BUTTON_W)
+static char s_left_src[96];
+static I32  s_title_chars = -1;                     // the VAL's characters in s_left_src; -1: none set
 static const char s_right_src[] =
     "$$VAL,\"topbar.uptime\",12,\"topbar.report\"$$"
     "$$VAL,\"topbar.heap\",16,\"topbar.report\"$$"
@@ -84,14 +91,16 @@ static const SvcItem s_items[] = {
 
 // ---- the panels --------------------------------------------------------------------------
 
-// The probe's values: the texts the documents' live elements hold, which are what is painted.
+// The probe's values: the texts the documents' live elements hold (cut to their boxes), which are what is
+// painted: the title (or "" if the left panel shows none) and the badges.
 static U0 probe(Window* w) {
     (U0)w;
-    U32 k = 0;
     Window* ps[2] = { s_left, s_right };
+    for (U32 k = 0; k < TOPBAR_VALS; k++) topbar_probe.val[k][0] = '\0';
     for (U32 i = 0; i < 2; i++) {
         Dd* d = dd_panel_doc(ps[i]);
-        for (U32 j = 0; d && d->live && j < d->nlive && k < TOPBAR_VALS; j++, k++) {
+        if (!d || !ps[i]->placed) continue;
+        for (U32 j = 0, k = i == 0 ? 0 : 1; d->live && j < d->nlive && k < TOPBAR_VALS; j++, k++) {
             U32 n = 0;
             for (; d->live[j].text[n] && n < TOPBAR_VAL_MAX - 1; n++) topbar_probe.val[k][n] = d->live[j].text[n];
             topbar_probe.val[k][n] = '\0';
@@ -106,6 +115,18 @@ static U0 overlay(Window* w) {
     probe(w);
 }
 
+// The left panel's document with a title of `chars` characters (0: none). FALSE: out of memory.
+static Bool set_left(I32 chars) {
+    if (chars == s_title_chars) return TRUE;
+    if (chars > 0)
+        ksnprintf(s_left_src, sizeof(s_left_src), "$$BT,\"YesOS\",\"topbar.start\"$$$$VAL,\"topbar.title\",%u$$", (U64)chars);
+    else
+        ksnprintf(s_left_src, sizeof(s_left_src), "$$BT,\"YesOS\",\"topbar.start\"$$");
+    if (!dd_panel_set(s_left, s_left_src, StrLen(s_left_src), TOPBAR_PADX, TOPBAR_PADY_L, overlay, probe)) return FALSE;
+    s_title_chars = chars;
+    return TRUE;
+}
+
 U0 topbar_place(U0) {
     DisplayState* d = display_state();
     if (!d->ready || !s_left || !s_right) return;
@@ -114,7 +135,11 @@ U0 topbar_place(U0) {
     U32 rw = (U32)cw + 2 * TOPBAR_PADX;
     if (rw > d->width) rw = d->width;
     if (desktop_panel_place(s_right, (I32)(d->width - rw), 0, rw, TOPBAR_H)) dd_panel_draw(s_right);
-    if (d->width > rw && desktop_panel_place(s_left, 0, 0, d->width - rw, TOPBAR_H)) dd_panel_draw(s_left);
+    I32 lw = (I32)(d->width - rw), chars = (lw - TITLE_X - TOPBAR_PADX) / 8;
+    if (chars > TITLE_CHARS) chars = TITLE_CHARS;
+    if (chars < 0) chars = 0;
+    if (lw < LEFT_MIN || !set_left(chars)) { desktop_panel_hide(s_left); probe(s_left); return; }
+    if (desktop_panel_place(s_left, 0, 0, (U32)lw, TOPBAR_H)) dd_panel_draw(s_left);
 }
 
 U0 topbar_init(U0) {
@@ -124,7 +149,7 @@ U0 topbar_init(U0) {
     s_left = desktop_new_panel(TRUE, THEME_CARD, TOPBAR_ALPHA, FALSE);
     s_right = desktop_new_panel(TRUE, THEME_CARD, TOPBAR_ALPHA, FALSE);
     if (!s_left || !s_right ||
-        !dd_panel_set(s_left, s_left_src, sizeof(s_left_src) - 1, TOPBAR_PADX, TOPBAR_PADY_L, overlay, probe) ||
+        !set_left(TITLE_CHARS) ||
         !dd_panel_set(s_right, s_right_src, sizeof(s_right_src) - 1, TOPBAR_PADX, TOPBAR_PADY_R, overlay, probe)) {
         kprintf("topbar: no memory for the top bar\n");
         return;

@@ -170,9 +170,11 @@ U32           desktop_top(U0);
 // Panels. desktop_new_panel: a free slot, not yet placed (NULL: none). desktop_panel_place gives it the
 // rectangle (x, y, w, h), builds its ground and fills its contents with it; FALSE (nothing changed) when
 // there is no memory. A placed panel's contents are drawn on through w->content as for any window and
-// shown with desktop_show / desktop_show_rect.
+// shown with desktop_show / desktop_show_rect. desktop_panel_hide takes a placed panel off the screen
+// (not drawn, takes no presses) until it is placed again.
 Window*       desktop_new_panel(Bool above, U32 tint, U8 tint_alpha, Bool rounded);
 Bool          desktop_panel_place(Window* p, I32 x, I32 y, U32 w, U32 h);
+U0            desktop_panel_hide(Window* p);
 Window*       desktop_panel(U32 k);         // slot k (0..PANEL_MAX-1) if it is in use, else NULL
 // Windows in the order they were opened (at most WIN_MAX); returns how many.
 U32           desktop_windows(Window** out);
