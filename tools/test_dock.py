@@ -17,7 +17,8 @@ icons read from the kernel's ShellProbe at every screendump):
 - a document opened with `doc open` gets a generic icon after a separator, which raises it; it goes
   when the window closes;
 - a folder written into /APPS while running shows in the dock when the menu next opens (the YesOS
-  button), not before; the menu has no icon;
+  button), not before; the menu has no icon; the YesOS button brings a covered or minimised menu to the
+  front and closes it only when it is the focused front window;
 - the uptime and heap badges print the figures on the console and bring it forward; the audio badge
   raises the app with the audio sprite.
 - overflow: a disk with more apps than the dock holds (a freshly formatted one, so no defaults are
@@ -331,6 +332,22 @@ def main():
         check(p.ndock == 6 and p.sprite[5] == CLOCK and p.sep == -1,
               f"the menu scanned /APPS: Zed in the dock with its clock icon, the menu has no icon ({p})")
         p = strips(vm, shot, mid, "Applications", "the menu open, Zed in the dock")
+        # the YesOS button closes the menu only when it is the focused front window; else it brings it there
+        vm.send("window front 0", 1.5)
+        click(*tw.YESOS_BTN, 1.5)
+        w = windows(vm)
+        check(mid in w and focused(vm) == mid, f"the menu covered by the console: the YesOS button brings it to the front ({w})")
+        vm.send(f"window min {mid}", 1.5)
+        click(*tw.YESOS_BTN, 1.5)
+        w = windows(vm)
+        check(mid in w and ", minimized" not in w[mid][1] and focused(vm) == mid,
+              f"the menu minimised: the YesOS button restores it, in front ({w})")
+        click(*tw.YESOS_BTN, 1.5)
+        check(mid not in windows(vm), "the menu focused in front: the YesOS button closes it")
+        click(*tw.YESOS_BTN, 1.5)
+        w = windows(vm)
+        mid = max(w)
+        check(w[mid][0] == "Applications" and focused(vm) == mid, f"and opens it again ({w})")
         vm.tap("esc")
         time.sleep(1)
         check(mid not in windows(vm), "Escape closes the menu")

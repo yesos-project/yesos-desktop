@@ -313,9 +313,13 @@ U0 launcher_menu(U0) {
     desktop_move(w->id, 0, 0);                              // clamped: just below the top bar, at the left
 }
 
+// The YesOS button: opens the menu; closes it only if it is the focused window (so in front and shown);
+// a menu minimised, covered or not focused is brought to the front instead.
 static U0 on_start(U0) {
-    if (menu_window()) close_menu();
-    else launcher_menu();
+    Window* m = menu_window();
+    if (!m) launcher_menu();
+    else if (desktop_state()->focus == m->id && !m->minimized) close_menu();
+    else desktop_front(m->id);
 }
 
 // ---- seed -----------------------------------------------------------------------------------
