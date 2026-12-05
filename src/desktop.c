@@ -759,9 +759,10 @@ U0 desktop_pointer(I32 x, I32 y, U32 buttons) {
     }
 }
 
-// The wheel turned over (x, y): the window under the pointer, if it has a program for it.
+// The wheel turned over (x, y): the window under the pointer, if it has a program for it; nothing over
+// a panel above the windows (the top bar, the dock), which hides what is under it.
 U0 desktop_wheel(I32 x, I32 y, I32 steps) {
-    if (!g.on || steps == 0) return;
+    if (!g.on || steps == 0 || panel_at(x, y, TRUE)) return;
     Window* w = window_at(x, y);
     if (w && w->on_wheel) w->on_wheel(w, steps);
 }

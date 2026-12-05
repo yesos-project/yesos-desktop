@@ -364,11 +364,16 @@ static U0 open_name(Window* w, const char* name) {
 
 // `open:NAME` loads a document; anything else is a service action, `name` or
 // `name arg`. With no argument of its own it gets the selected row of the
-// document's list (decimal), or "" if there is none.
+// document's list (decimal), or "" if there is none. The shell's own actions
+// (dock.*, topbar.*) run only from a panel's document, never from a file.
 static U0 run_action(Window* w, const char* action) {
     if (has_prefix(action, "open:")) { open_name(w, action + 5); return; }
     char name[DD_ACTION_MAX], arg[DD_ACTION_MAX];
     if (dd_split_action(action, name, sizeof(name), arg, sizeof(arg))) {
+        if (!((DdWin*)w->data)->panel && (has_prefix(name, "dock.") || has_prefix(name, "topbar."))) {
+            kprintf("[DOC] action refused: %s belongs to the shell's panels\n", name);   // not from a file on disk
+            return;
+        }
         DdLive* L = first_list(((DdWin*)w->data)->d);
         if (!arg[0] && L && L->sel >= 0) ksnprintf(arg, sizeof(arg), "%u", (U64)L->sel);
         if (svc_act(name, arg)) return;

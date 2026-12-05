@@ -132,8 +132,11 @@ is measured today: see the
     focused window's title, then at the right three badges, each a `$$VAL$$` in an outlined pill:
     `Up 1h 05m` (the uptime in whole minutes), `Heap 6/128 MiB` (the kernel heap in use, rounded to MiB,
     over the heap's size: the ceiling of every allocation, not the RAM) and `Audio stopped` (the audio
-    service's state, or `Audio off` with no HD Audio). The title is cut to the room left by the
-    badges (36 characters at most); with no room for the YesOS button the left part is not shown. A click on the uptime or heap badge prints the figures on the console and
+    service's state, or `No audio` with no HD Audio device). The title is cut to the room left by the
+    badges (36 characters at most); with no room for the YesOS button the left part is not shown. The
+    wheel over the top bar or the dock does nothing (it does not scroll the window under them). The
+    `dock.*` and `topbar.*` actions run only from the panels' own documents: a document on disk that
+    names one is refused. A click on the uptime or heap badge prints the figures on the console and
     brings it to the front; the audio badge opens or raises the first app with the audio sprite.
   - The **dock**, centred 8 pixels above the bottom, 48 pixels high with rounded corners: one 32x32
     icon per entry of the start menu, in its order (Console, Files, then the apps of `/APPS`), and,

@@ -21,6 +21,8 @@ icons read from the kernel's ShellProbe at every screendump):
   front and closes it only when it is the focused front window;
 - the uptime and heap badges print the figures on the console and bring it forward; the audio badge
   raises the app with the audio sprite.
+- a document on disk naming topbar.report is refused; the wheel over the dock does not scroll the
+  document under it, over the document it does; with no HD Audio the badge says "No audio";
 - narrow modes (640x480, 464x320): the title is cut to the room left after the button, never wrapped;
   with no room for the button the left panel is not placed; the top bar pixel for pixel;
 - overflow: a disk with more apps than the dock holds (a freshly formatted one, so no defaults are
@@ -187,6 +189,7 @@ def stage_overflow(tmpdir):
         names = re.findall(r"^  (\S+)  \"App \d\d\"", vm.since(m), re.M)
         check(len(names) == N_MANY, f"{N_MANY} apps listed ({len(names)})")
         p = vm.read_probe()
+        check(p is not None and p.vals[3] == "No audio", f"no HD Audio device: the audio badge says so ({p})")
         check(p is not None and p.ndock == fit and p.sprite[:3] == [TERMINAL, FILES, CLOCK] and p.sep == -1,
               f"the dock is full: {fit} icons, the built-ins first, the last apps cut ({p})")
         last = names[-1] if names else "A29"
@@ -228,6 +231,8 @@ def main():
     shutil.copyfile(harness.SRC_DISK, disk)
     wav = ta.wav_bytes(48000, 2, np.zeros((48000 * 40, 2), dtype=np.int16))   # 40 s of silence: still playing when paused
     check(redsea_injector.inject_bytes(disk, wav, "MUSIC/A.WAV"), "MUSIC/A.WAV put on the disk")
+    shell_dd = '$$BT,"Report","topbar.report"$$\n' + "".join(f"Line {i} of a long document\n" for i in range(80))
+    check(redsea_injector.inject_bytes(disk, shell_dd.encode(), "SHELL.DD"), "SHELL.DD put on the disk")
     vm = AudioVM(disk, 40000 + os.getpid() % 20000, os.path.join(tmpdir, "qmp.sock"))
     try:
         check(vm.wait_for("YesOS [", 90), "system boots with a display, keyboard, tablet and HD Audio")
@@ -373,6 +378,37 @@ def main():
         check("[TOPBAR] uptime" in vm.output()[mark:], "so does the heap badge")
         click(W - tw.TB_PADX - 20, tw.TB_PADY_R + 8)
         check(focused(vm) == pid, "the audio badge raises the app with the audio sprite (the player)")
+
+        # a document on disk may not run the shell's actions; the wheel over the dock scrolls nothing
+        m = vm.send("doc open /SHELL.DD", 2)
+        r = re.search(r"\[DOC\] window (\d+)", vm.since(m))
+        sid = int(r.group(1)) if r else -1
+        vm.send(f"window move {sid} 300 {H - 300}", 1.5)
+        m = vm.send("window list", 1.5)
+        r = re.search(rf"  {sid}: \".*?\" at (-?\d+),(-?\d+), (\d+)x(\d+) pixels", vm.since(m))
+        sx, sy, sw, sh = (int(g) for g in r.groups()) if r else (0, 0, 0, 0)
+        check(r is not None and sy + sh > H - tw.STRIP + tw.DOCK_PADY, f"a document from the disk, under the dock ({sx},{sy} {sw}x{sh})")
+        mark = len(vm.output())
+        click(sx + tw.B + 10, sy + tw.B + tw.T + 6)
+        out = vm.output()[mark:]
+        check("action refused: topbar.report" in out and "[TOPBAR] uptime" not in out,
+              "its button naming topbar.report is refused, nothing printed")
+        p = vm.read_probe()
+        dw = tw.dock_xs(p.ndock, p.sep)[-1] + tw.DOCK_ICON + 2 * tw.DOCK_PADX
+        dock_pt = (max((W - dw) // 2 + 10, sx + 20), H - tw.STRIP + tw.DOCK_PADY + 16)   # in the dock, over the document
+
+        def wheel_at(x, y):
+            s.point(x, y)
+            vm.button("wheel-down", True)
+            vm.button("wheel-down", False)
+            time.sleep(0.6)
+            st = re.search(r"Doc \d+: \S+, \d+ entries, scroll (-?\d+)", vm.since(vm.send("doc status", 1.0)))
+            return int(st.group(1)) if st else None
+
+        check(wheel_at(*dock_pt) == 0, f"the wheel over the dock at {dock_pt} does not scroll the document under it")
+        check(wheel_at(sx + sw // 2, sy + tw.B + tw.T + 40) not in (0, None), "the wheel over the document scrolls it")
+        s.point(1000, 300)
+        vm.send(f"window close {sid}", 1.5)
 
         # the uptime badge again, after more than a minute
         up = truth_uptime(vm, "later") or 0

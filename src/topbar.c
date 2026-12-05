@@ -59,7 +59,7 @@ static U0 val_heap(char* out, U32 max) {
 static U0 val_audio(char* out, U32 max) {
     char st[16];
     const SvcItem* it = svc_find("audio.state");
-    if (!hda_state()->ready || !it || !it->value) { StrNCpy(out, "Audio off", max); out[max - 1] = '\0'; return; }
+    if (!hda_state()->ready || !it || !it->value) { StrNCpy(out, "No audio", max); out[max - 1] = '\0'; return; }
     it->value(st, sizeof(st));
     st[sizeof(st) - 1] = '\0';
     ksnprintf(out, max, "Audio %s", st);
