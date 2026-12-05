@@ -20,6 +20,9 @@ icons read from the kernel's ShellProbe at every screendump):
   button), not before; the menu has no icon;
 - the uptime and heap badges print the figures on the console and bring it forward; the audio badge
   raises the app with the audio sprite.
+- overflow: a disk with more apps than the dock holds (a freshly formatted one, so no defaults are
+  seeded): the apps that do not run are cut from the end, a running app past the cut keeps its icon, and
+  a minimised generic window keeps its icon and is restored from it.
 Non-zero exit status on failure.
 """
 import os
@@ -27,6 +30,7 @@ import re
 import shutil
 import sys
 import tempfile
+import contextlib
 import time
 
 import numpy as np
@@ -157,6 +161,61 @@ def truth_uptime(vm, label):
 
 def badge_box(k):
     return (tw.BADGES[k] + 2) * 8 * 17
+
+
+N_MANY = 30                                                  # apps on the overflow disk: 2 + 30 > 28 icons at 1280
+
+
+def stage_overflow(tmpdir):
+    print("== overflow: more apps than the dock holds", flush=True)
+    disk = os.path.join(tmpdir, "many.img")
+    with open(os.devnull, "w") as null, contextlib.redirect_stdout(null):
+        redsea_injector.format_disk(disk, total_mb=64)
+    ok = [redsea_injector.inject_bytes(disk, f'$$APP,"App {i:02d}",{CLOCK}$$'.encode(), f"APPS/A{i:02d}/APP.DD")
+          for i in range(N_MANY)]
+    check(all(ok), f"APPS/A00..A{N_MANY - 1:02d} put on a formatted disk")
+    fit = (W - 2 * tw.DOCK_MARGIN - 2 * tw.DOCK_PADX + 8) // 40   # icons of 32 with 8 between in the room
+    vm = ti.InputYesOS(disk, 40000 + (os.getpid() + 7) % 20000, os.path.join(tmpdir, "qmp2.sock"))
+    try:
+        check(vm.wait_for("YesOS [", 90), "system boots with the overflow disk")
+        s = tw.Session(vm)
+        s.point(1000, 300)
+        m = vm.send("apps", 2)
+        names = re.findall(r"^  (\S+)  \"App \d\d\"", vm.since(m), re.M)
+        check(len(names) == N_MANY, f"{N_MANY} apps listed ({len(names)})")
+        p = vm.read_probe()
+        check(p is not None and p.ndock == fit and p.sprite[:3] == [TERMINAL, FILES, CLOCK] and p.sep == -1,
+              f"the dock is full: {fit} icons, the built-ins first, the last apps cut ({p})")
+        last = names[-1] if names else "A29"
+        m = vm.send(f"apps run {last}", 2.5)
+        r = re.search(r"in window (\d+)", vm.since(m))
+        aid = int(r.group(1)) if r else -1
+        p = vm.read_probe()
+        check(p.ndock == fit and p.sep == -1 and sum(p.run) == 2 and p.run[0] == 1 and p.run[fit - 1] == 1,
+              f"the last app, past the cut, runs: it keeps an icon (the last), with its dot; an idle app made room ({p})")
+        m = vm.send(f"doc open /APPS/{names[0] if names else 'A00'}/APP.DD", 2)
+        r = re.search(r"\[DOC\] window (\d+)", vm.since(m))
+        did = int(r.group(1)) if r else -1
+        vm.send(f"window min {did}", 1.5)
+        w = windows(vm)
+        check(did in w and ", minimized" in w[did][1], f"a generic window opened and minimised ({w})")
+        p = vm.read_probe()
+        check(p.ndock == fit and p.sep == fit - 1 and p.sprite[fit - 1] == GENERIC and p.run[fit - 1] == 1 and
+              p.run[fit - 2] == 1, f"its generic icon is in the dock, last, after the separator; the app keeps its icon ({p})")
+        strips(vm, os.path.join(tmpdir, "shot2.ppm"), focused(vm), windows(vm)[focused(vm)][0], "a full dock")
+        if p.sep >= 0:
+            s.point(*tw.dock_icon(p.sep, p))
+            vm.button("left", True)
+            vm.button("left", False)
+            time.sleep(1.5)
+            s.point(1000, 300)
+        w = windows(vm)
+        check(did in w and ", minimized" not in w[did][1] and focused(vm) == did,
+              f"the generic icon restores the minimised window, in front ({w})")
+        check(aid in w, "the app is still open")
+        check("FATAL" not in vm.output() and "RISC-V EXCEPTION" not in vm.output(), "no kernel faults")
+    finally:
+        vm.stop()
 
 
 def main():
@@ -305,6 +364,9 @@ def main():
         check("FATAL" not in vm.output() and "RISC-V EXCEPTION" not in vm.output(), "no kernel faults")
     finally:
         vm.stop()
+    try:
+        stage_overflow(tmpdir)
+    finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
     print()
     if failures:

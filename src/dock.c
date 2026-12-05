@@ -59,10 +59,14 @@ static Bool add(const char* tag, U32 win, U32 sprite, I32 room, Bool sep) {
     return TRUE;
 }
 
+// Has this tag an entry of its own (a built-in or an app of the last scan), shown or not?
 static Bool has_entry(const char* tag) {
-    for (U32 i = 0; i < s_n && (s_sep < 0 || i < (U32)s_sep); i++) if (StrCmp(s_ent[i].tag, tag) == 0) return TRUE;
+    for (U32 i = 0; i < N_BUILTIN; i++) if (StrCmp(s_builtin[i].tag, tag) == 0) return TRUE;
+    for (U32 i = 0; i < launcher_count(); i++) if (StrCmp(launcher_app_name(i), tag) == 0) return TRUE;
     return FALSE;
 }
+
+static Bool generic(const Window* w) { return StrCmp(w->tag, ":menu") != 0 && !has_entry(w->tag); }
 
 static const char* sprite_name(U32 id) {
     switch (id) {
@@ -78,21 +82,34 @@ static const char* sprite_name(U32 id) {
     }
 }
 
-// The entries, in order, as many as fit in room pixels.
+// The tag and sprite of launcher entry i: the built-ins, then the apps.
+static const char* entry_tag(U32 i) { return i < N_BUILTIN ? s_builtin[i].tag : launcher_app_name(i - N_BUILTIN); }
+static U32 entry_sprite(U32 i) { return i < N_BUILTIN ? s_builtin[i].sprite : launcher_app_sprite(i - N_BUILTIN); }
+
+// The entries, in order, as many as fit in room pixels. An entry that stands for an open window (a
+// running built-in or app, a generic icon) is never left out to make room: the entries that are not
+// running go first, from the end. Only if the windows' own icons do not fit is the last of them cut.
 static U0 collect(I32 room) {
     s_n = 0;
     s_sep = -1;
-    Bool full = FALSE;
-    for (U32 i = 0; i < N_BUILTIN && !full; i++) full = !add(s_builtin[i].tag, 0, s_builtin[i].sprite, room, FALSE);
-    for (U32 i = 0; i < launcher_count() && !full; i++)
-        full = !add(launcher_app_name(i), 0, launcher_app_sprite(i), room, FALSE);
+    U32 nent = (U32)N_BUILTIN + launcher_count(), nrun = 0, ngen = 0;
+    for (U32 i = 0; i < nent; i++) if (window_of(entry_tag(i))) nrun++;
     Window* list[WIN_MAX];
     U32 n = desktop_windows(list);
-    for (U32 i = 0; i < n && !full; i++) {
-        if (StrCmp(list[i]->tag, ":menu") == 0 || has_entry(list[i]->tag)) continue;
+    for (U32 i = 0; i < n; i++) if (generic(list[i])) ngen++;
+    U32 fit = 0;                                            // icons that fit, the separator counted if any
+    while (fit < DOCK_MAX && width_of(fit + 1, ngen > 0) <= room) fit++;
+    U32 idle = fit > nrun + ngen ? fit - nrun - ngen : 0;  // room for entries that are not running
+    for (U32 i = 0; i < nent; i++) {
+        Bool run = window_of(entry_tag(i)) != NULL;
+        if (!run) { if (!idle) continue; idle--; }
+        add(entry_tag(i), 0, entry_sprite(i), room, FALSE);
+    }
+    for (U32 i = 0; i < n; i++) {
+        if (!generic(list[i])) continue;
         I32 at = (I32)s_n;
         if (s_sep < 0) s_sep = at;
-        if (!add("", list[i]->id, DD_SP_GENERIC, room, TRUE)) { if (s_sep == at) s_sep = -1; full = TRUE; }
+        if (!add("", list[i]->id, DD_SP_GENERIC, room, TRUE)) { if (s_sep == at) s_sep = -1; break; }
     }
 }
 

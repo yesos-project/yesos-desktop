@@ -20,7 +20,8 @@
 // above every window. One 32 x 32 icon per built-in (Console, Files) and per /APPS app, in the start
 // menu's order, then, after a separator, a generic icon per window that has no entry (a document opened
 // from the file browser, the viewer, a cell's window), in the order they were opened; as many as fit in
-// the screen's width less 2 * DOCK_MARGIN, in that order. A dot under an icon marks a running entry (a
+// the screen's width less 2 * DOCK_MARGIN. When they do not all fit, the entries that do not run are
+// cut from the end: an icon that stands for an open window is kept. A dot under an icon marks a running entry (a
 // window of it is open, minimised or not). A click opens the app, or brings its newest window to the
 // front, restoring it if minimised; a generic icon brings its window to the front. The dock is rebuilt
 // when a window opens or closes and whenever the launcher scans /APPS (at boot and when the menu opens).
