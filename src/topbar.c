@@ -2,8 +2,9 @@
 // YesOS Desktop - the top bar (see shellbar.h): two panels holding built-in
 // documents, and the services their elements read. Every value shown is
 // read from the kernel when the document polls it: the focused window's
-// title, the uptime (CLINT mtime), the heap in use and the RAM (MemStats),
-// the audio state (the audio service, or no HD Audio).
+// title, the uptime (CLINT mtime), the heap in use and the heap's size (MemStats:
+// heap_used over heap_end - heap_start), the audio state (the audio service,
+// or no HD Audio).
 // ============================================================================
 
 #include "shellbar.h"
@@ -21,7 +22,7 @@ static const char s_left_src[] =
     "$$BT,\"YesOS\",\"topbar.start\"$$$$VAL,\"topbar.title\",36$$";
 static const char s_right_src[] =
     "$$VAL,\"topbar.uptime\",12,\"topbar.report\"$$"
-    "$$VAL,\"topbar.ram\",16,\"topbar.report\"$$"
+    "$$VAL,\"topbar.heap\",16,\"topbar.report\"$$"
     "$$VAL,\"topbar.audio\",13,\"dock.open @9\"$$";            // @9: the app with the audio sprite
 
 static Window* s_left;
@@ -42,9 +43,10 @@ static U0 val_uptime(char* out, U32 max) {
 
 #define MIB (1024 * 1024)
 
-static U0 val_ram(char* out, U32 max) {
+// The heap in use, rounded to MiB, over the heap's size: the kernel's bounds, the ceiling of every Malloc.
+static U0 val_heap(char* out, U32 max) {
     MemStats m = mem_get_stats();
-    ksnprintf(out, max, "RAM %u/%u MiB", (m.heap_used + MIB / 2) / MIB, m.total_ram / MIB);
+    ksnprintf(out, max, "Heap %u/%u MiB", (m.heap_used + MIB / 2) / MIB, (m.heap_end - m.heap_start) / MIB);
 }
 
 static U0 val_audio(char* out, U32 max) {
@@ -66,15 +68,15 @@ static U0 act_report(const char* arg) {
     (U0)arg;
     MemStats m = mem_get_stats();
     U64 ms = timer_get_uptime_ms();
-    kprintf("[TOPBAR] uptime %u.%03u s; heap in use %u bytes (%u allocations); RAM %u MiB\n", ms / 1000, ms % 1000,
-            m.heap_used, m.num_allocations, m.total_ram / MIB);
+    kprintf("[TOPBAR] uptime %u.%03u s; heap in use %u of %u bytes (%u allocations)\n", ms / 1000, ms % 1000,
+            m.heap_used, m.heap_end - m.heap_start, m.num_allocations);
     desktop_front(0);
 }
 
 static const SvcItem s_items[] = {
     { "topbar.title",  val_title,  NULL, NULL },
     { "topbar.uptime", val_uptime, NULL, NULL },
-    { "topbar.ram",    val_ram,    NULL, NULL },
+    { "topbar.heap",   val_heap,   NULL, NULL },
     { "topbar.audio",  val_audio,  NULL, NULL },
     { "topbar.start",  NULL, NULL, act_start },
     { "topbar.report", NULL, NULL, act_report },

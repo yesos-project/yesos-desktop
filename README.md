@@ -35,7 +35,7 @@ own tests.
 
 | What | Source |
 |---|---|
-| **Desktop**: overlapping windows with their own contents off the screen, composed only where something changed; drag, raise, resize, minimise, close; a **top bar** (the YesOS button, the focused window's title, uptime, RAM and audio badges) and a **dock** (an icon per built-in and per app, a dot for what runs) | `src/desktop.c`, `src/surface.c`, `src/topbar.c`, `src/dock.c` |
+| **Desktop**: overlapping windows with their own contents off the screen, composed only where something changed; drag, raise, resize, minimise, close; a **top bar** (the YesOS button, the focused window's title, uptime, heap and audio badges) and a **dock** (an icon per built-in and per app, a dot for what runs) | `src/desktop.c`, `src/surface.c`, `src/topbar.c`, `src/dock.c` |
 | **File browser** on the RedSea disk: open, play, view; copy, rename, delete, new folder | `src/files.c` |
 | **Text viewer**: UTF-8, tabs, scrolling | `src/files.c` |
 | **Apps in windows**: HolyQ programs run in an isolated PMP cell, each in its own window, with keys and pointer through `input()` | `src/apps.c` |
@@ -129,9 +129,10 @@ is measured today: see the
   any document: polled at 10 Hz, a changing value repaints only its own box.
   - The **top bar**, 28 pixels high across the screen: the **YesOS** button (opens and closes the start
     menu), the focused window's title, then at the right three badges, each a `$$VAL$$` in an outlined
-    pill: `Up 1h 05m` (the uptime in whole minutes), `RAM 6/512 MiB` (the desktop's heap in use, rounded
-    to MiB, over the RAM found at boot) and `Audio stopped` (the audio service's state, or `Audio off`
-    with no HD Audio). A click on the uptime or RAM badge prints the figures on the console and brings
+    pill: `Up 1h 05m` (the uptime in whole minutes), `Heap 6/128 MiB` (the kernel heap in use, rounded
+    to MiB, over the heap's size: the ceiling of every allocation, not the RAM) and `Audio stopped` (the
+    audio service's state, or `Audio off`
+    with no HD Audio). A click on the uptime or heap badge prints the figures on the console and brings
     it to the front; the audio badge opens or raises the first app with the audio sprite.
   - The **dock**, centred 8 pixels above the bottom, 48 pixels high with rounded corners: one 32x32
     icon per entry of the start menu, in its order (Console, Files, then the apps of `/APPS`), and,
@@ -223,7 +224,7 @@ is measured today: see the
   The panels are composed as plain copies of their own surfaces (the tinted wallpaper is made once,
   when they are placed), so the whole screen costs a little less than with the task bar, whose
   buttons were drawn at every compose; the console is three rows shorter, hence the smaller scroll
-  and drag. The idle poll grows by the four live values of the top bar (title, uptime, RAM, audio),
+  and drag. The idle poll grows by the four live values of the top bar (title, uptime, heap, audio),
   read and compared at every pass; nothing is repainted. When a badge changes, only its pill is
   repainted: 2 040 pixels for `Audio stopped` (15x8 by 17), checked by `test_dock.py` through
   `doc status`.
@@ -537,7 +538,7 @@ the newer suites, faults were put in on purpose to see them caught (below).
 | `test_files.py` | 30 | browser and viewer, keys to the focused window, WAV files in the background |
 | `test_fileops.py` | 24 | copy, rename, delete, new folder, every refusal, fsck, the disk after a reboot |
 | `test_resize.py` | 13 | the console shrunk and grown (by its grip) with its text kept, a plain window grown and clamped, the browser re-laid out, an app's window fixed; pixel for pixel |
-| `test_dock.py` | 57 | the shell: the dock lists Console, Files and the apps in the menu's order with their sprites, the whole screen with the top bar and the dock pixel for pixel; the badges against `uptime`, `desktop heap` and `mem` and the audio service through play, pause and stop, a changing badge repainting only its own pill (`doc status`); icons opening, raising and restoring (no second window), the dots; a generic icon after a separator for a window with no entry, gone with it; a new `/APPS` folder in the dock after the menu opens or `apps` scans, not before; the menu with no icon; the badges as buttons |
+| `test_dock.py` | 57 | the shell: the dock lists Console, Files and the apps in the menu's order with their sprites, the whole screen with the top bar and the dock pixel for pixel; the badges against `uptime`, `desktop heap` and the heap bounds printed at boot and the audio service through play, pause and stop, a changing badge repainting only its own pill (`doc status`); icons opening, raising and restoring (no second window), the dots; a generic icon after a separator for a window with no entry, gone with it; a new `/APPS` folder in the dock after the menu opens or `apps` scans, not before; the menu with no icon; the badges as buttons |
 | `test_launcher.py` | 78 | four boots: a `/APPS` of good apps (a hostile title, a title over 31 characters, an unknown and a missing sprite) and four things that are not apps (each skipped with exactly one console line); the Start menu pixel for pixel against the model, Start again and Escape closing it, a folder written while running listed the next time it opens, choosing Console, Files and an app (and `open:` staying in the app's folder), names with `/`, `..` or `$$` refused, every window in use, seven windows plus the menu; the default About, Counter and Player apps on a disk with no `/APPS` rebooted with the user's edit kept; 35 apps cut to 32, a menu taller than the screen cut and scrolled with the wheel; a disk with no RedSea volume |
 | `test_player.py` | 68 | the player, end to end by clicks and keys through QMP: its document in `src/launcher_apps.c` equal to the one built from the grammar, no other file in `src/` or `include/` naming it; Start then Player; the window pixel for pixel (stopped, a row selected, paused with the bar at the held position, after a close and reopen, restored from minimised, at the end of a run); Play on the selected row, Pause toggling, Enter, Next, Prev, Stop; the progress growing; the window closed while a track plays (the sound goes on, no fault, the reopened window shows the same track); minimised (playback continues, `dd_repaints` stops); a track deleted after the queue was made (a console message, the next one plays); the last track ending (stopped, no title); `desktop bench` with the player open and nothing changing (idle poll: 0 repaints, 0 pixels); the codec playing 48 kHz at 40 000 to 56 000 frames per wall second; the injector procedure for a disk that already has `/APPS`; a player that does not open is a FAIL line; 4 drags of the window during playback with 0 underruns (QEMU's HD Audio model, not real hardware); Play on the paused track's row resuming it and on another row playing that row; one hart under `-icount`, a document of 4 000 lists of 1 024 rows within 800 000 instructions a pass and a `/MUSIC` over 128 entries reported once |
 | `test_doldoc.py` | 74 | DolDoc windows pixel for pixel against a model of the layout and painting: `doc open` and Enter in the browser, checkbox and tree clicks, `open:` loading and its refusals (`..`, `/`, empty, sub-folders), scrolling with keys and the wheel (three lines a notch, clamped at both ends, a short document stays), clicks after scrolling and after dragging the grip, a binary file, memory given back on close; the five sprites at several sizes and cut by the window edge, the sprite marks, justified paragraphs and their reflow |

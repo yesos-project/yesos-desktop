@@ -11,8 +11,8 @@
 // THEME_CARD blended at TOPBAR_ALPHA), above every window, a line of THEME_RAISED along its bottom. Two
 // panels side by side: on the left a `YesOS` button (the start menu) and the focused window's title;
 // on the right, as wide as they need, three badges, each a VAL in its own pill: uptime in whole
-// minutes, the heap in use and the RAM, the audio state. Every one is read from the kernel when shown
-// (10 Hz, repainted only when it changes). Clicking the uptime or RAM badge prints the figures in full
+// minutes, the heap in use over the heap's size, the audio state. Every one is read from the kernel when shown
+// (10 Hz, repainted only when it changes). Clicking the uptime or heap badge prints the figures in full
 // on the console; clicking the audio badge opens or raises the first app whose APP line chose the
 // audio sprite (9), so no app is named here.
 //
@@ -34,7 +34,7 @@
 #define TOPBAR_PADY_L   4               // the button (20 rows high) and the title
 #define TOPBAR_PADY_R   5               // the badges (17 rows high)
 #define TOPBAR_LINE     THEME_RAISED
-#define TOPBAR_VALS     4               // title, uptime, RAM, audio
+#define TOPBAR_VALS     4               // title, uptime, heap, audio
 #define TOPBAR_VAL_MAX  40
 
 #define DOCK_ICON       32
@@ -56,7 +56,7 @@
 typedef struct {
     U32  magic;
     U32  seq;                           // bumped at every change
-    char val[TOPBAR_VALS][TOPBAR_VAL_MAX];   // the texts painted: title, uptime, RAM, audio
+    char val[TOPBAR_VALS][TOPBAR_VAL_MAX];   // the texts painted: title, uptime, heap, audio
     U32  ndock;                         // icons shown
     I32  sep;                           // index of the first generic icon, -1 if none
     U8   sprite[DOCK_MAX];              // DD_SP_* of each icon

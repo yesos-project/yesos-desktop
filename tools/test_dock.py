@@ -8,8 +8,9 @@ icons read from the kernel's ShellProbe at every screendump):
 
 - the dock lists Console, Files and the /APPS apps in the menu's order, with their sprites; only the
   console runs; the whole screen is pixel for pixel the model;
-- truth: the uptime badge is the `uptime` command's minutes, the RAM badge is `desktop heap` rounded to
-  MiB over `mem`'s total, the audio badge is the audio service's state (stopped, playing, paused), the
+- truth: the uptime badge is the `uptime` command's minutes, the heap badge is `desktop heap` rounded to
+  MiB over the heap's size from the bounds the kernel printed at boot ([MEM] Heap initialized), the
+  audio badge is the audio service's state (stopped, playing, paused), the
   title is the focused window's; a changing badge repaints only its own box (`doc status`);
 - a click on an icon opens the app, a second raises its window, a minimised one is restored, no second
   window opens; a dot marks each running entry;
@@ -17,7 +18,7 @@ icons read from the kernel's ShellProbe at every screendump):
   when the window closes;
 - a folder written into /APPS while running shows in the dock when the menu next opens (the YesOS
   button), not before; the menu has no icon;
-- the uptime and RAM badges print the figures on the console and bring it forward; the audio badge
+- the uptime and heap badges print the figures on the console and bring it forward; the audio badge
   raises the app with the audio sprite.
 Non-zero exit status on failure.
 """
@@ -124,17 +125,22 @@ def svc_get(vm, name):
     return r.group(1) if r else None
 
 
-def truth_ram(vm, label):
+def heap_size(vm):
+    """The heap's size in bytes from the kernel's own boot line (its base and limit), not from MemStats."""
+    r = re.search(r"\[MEM\] Heap initialized at 0x([0-9a-fA-F]+) - 0x([0-9a-fA-F]+)", vm.output())
+    return int(r.group(2), 16) - int(r.group(1), 16) if r else None
+
+
+def truth_heap(vm, label):
     time.sleep(0.4)                                          # past one poll
     m = vm.send("desktop heap", 1.2)
     r = re.search(r"desktop heap: (\d+) bytes used", vm.since(m))
     p = vm.read_probe()
-    m = vm.send("mem", 1.5)
-    t = re.search(r"Total RAM detected\s*: (\d+) MB", vm.since(m))
-    if not check(r is not None and t is not None and p is not None, f"{label}: desktop heap, mem and the probe answer"):
+    size = heap_size(vm)
+    if not check(r is not None and size is not None and p is not None, f"{label}: desktop heap, the boot line and the probe answer"):
         return
-    want = f"RAM {(int(r.group(1)) + MIB // 2) // MIB}/{int(t.group(1))} MiB"
-    check(p.vals[2] == want, f"{label}: the RAM badge {p.vals[2]!r} is the heap in use rounded to MiB over the RAM ({want!r})")
+    want = f"Heap {(int(r.group(1)) + MIB // 2) // MIB}/{size // MIB} MiB"
+    check(p.vals[2] == want, f"{label}: the heap badge {p.vals[2]!r} is the heap in use rounded to MiB over the heap's size ({want!r})")
 
 
 def truth_uptime(vm, label):
@@ -188,7 +194,7 @@ def main():
         check(p.vals[0] == tw.TITLE, f"the title is the focused window's ({p.vals[0]!r})")
         check(p.vals[3] == "Audio stopped" and svc_get(vm, "audio.state") == "stopped",
               f"the audio badge is the audio service's state ({p.vals[3]!r})")
-        truth_ram(vm, "boot")
+        truth_heap(vm, "boot")
         truth_uptime(vm, "boot")
 
         # a changing badge repaints its own box and nothing else
@@ -232,7 +238,7 @@ def main():
         w = windows(vm)
         check(len(w) == 3 and ", minimized" not in w[pid][1] and focused(vm) == pid,
               f"the Player icon restores the minimised player, in front ({w})")
-        truth_ram(vm, "three windows")
+        truth_heap(vm, "three windows")
 
         # a document opened by hand: a generic icon after a separator
         m = vm.send("doc open /APPS/ABOUT/APP.DD", 2)
@@ -286,7 +292,7 @@ def main():
         check("[TOPBAR] uptime" in out and focused(vm) == 0, "the uptime badge prints the figures and brings the console forward")
         mark = len(vm.output())
         click(W - tw.tb_right_w() + tw.TB_PADX + (tw.BADGES[0] + 2) * 8 + 8 + 20, tw.TB_PADY_R + 8)
-        check("[TOPBAR] uptime" in vm.output()[mark:], "so does the RAM badge")
+        check("[TOPBAR] uptime" in vm.output()[mark:], "so does the heap badge")
         click(W - tw.TB_PADX - 20, tw.TB_PADY_R + 8)
         check(focused(vm) == pid, "the audio badge raises the app with the audio sprite (the player)")
 
@@ -295,7 +301,7 @@ def main():
         if up < 70:
             time.sleep(70 - up)
             truth_uptime(vm, "after a minute")
-        truth_ram(vm, "at the end")
+        truth_heap(vm, "at the end")
         check("FATAL" not in vm.output() and "RISC-V EXCEPTION" not in vm.output(), "no kernel faults")
     finally:
         vm.stop()

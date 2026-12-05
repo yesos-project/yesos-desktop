@@ -1156,7 +1156,7 @@ def test_shell_tags():
         check(entry(f'$$SP,"{name}"$$').num == sid, f"SP name {name} is sprite {sid}")
     for bad in ('$$SP,"cross",32,32,""$$', '$$SP,"cross",32,"a"$$', '$$SP,"cross",32,32,"a",1$$', '$$SP,"cross",32,32,a$$'):
         check(kinds(bad) == ["ERROR"], f"SP refused: {bad}")
-    e = entry('$$VAL,"topbar.ram",16,"topbar.report"$$')
+    e = entry('$$VAL,"topbar.heap",16,"topbar.report"$$')
     check((e.kind, e.num, e.action) == ("VALUE", 16, "topbar.report"), "VAL with an action: a badge, its action kept")
     for bad in ('$$VAL,"x",4,""$$', '$$VAL,"x","a"$$', '$$VAL,"x",4,"a",1$$'):
         check(kinds(bad) == ["ERROR"], f"VAL refused: {bad}")
