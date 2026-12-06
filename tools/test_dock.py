@@ -8,7 +8,7 @@ icons read from the kernel's ShellProbe at every screendump):
 
 - the dock lists Console, Files and the /APPS apps in the menu's order, with their sprites; only the
   console runs; the whole screen is pixel for pixel the model;
-- truth: the uptime badge is the `uptime` command's minutes, the heap badge is `desktop heap` rounded to
+- truth: the time badge is the host's UTC time in whole minutes (the RTC), the heap badge is `desktop heap` rounded to
   MiB over the heap's size from the bounds the kernel printed at boot ([MEM] Heap initialized), the
   audio badge is the audio service's state (stopped, playing, paused), the
   title is the focused window's; a changing badge repaints only its own box (`doc status`);
@@ -153,14 +153,17 @@ def truth_heap(vm, label):
 
 
 def truth_uptime(vm, label):
+    """The time badge: with the RTC (always there on QEMU virt) the host's UTC time in whole minutes,
+    "HH:MM UTC" (read up to a poll before, so the minute before is accepted within 2 s of its turn).
+    Returns the uptime in seconds."""
+    t = time.time()
     p = vm.read_probe()
     m = vm.send("uptime", 1.0)
     r = re.search(r"Uptime: (\d+)\.(\d+) seconds", vm.since(m))
     if not check(r is not None and p is not None, f"{label}: uptime and the probe answer"):
         return
-    mins = int(r.group(1)) // 60
-    ok = [f"Up {k // 60}h {k % 60:02d}m" for k in (mins, mins - 1)]   # the badge was read up to a poll before
-    check(p.vals[1] in ok, f"{label}: the uptime badge {p.vals[1]!r} is the uptime in whole minutes ({r.group(1)} s: {ok[0]!r})")
+    ok = {time.strftime("%H:%M UTC", time.gmtime(t + dt)) for dt in (-2.5, 0, 2)}
+    check(p.vals[1] in ok, f"{label}: the time badge {p.vals[1]!r} is the host's UTC time in whole minutes ({sorted(ok)})")
     return int(r.group(1))
 
 
@@ -425,7 +428,7 @@ def main():
         s.point(1000, 300)
         vm.send(f"window close {sid}", 1.5)
 
-        # the uptime badge again, after more than a minute
+        # the time badge again, after more than a minute
         up = truth_uptime(vm, "later") or 0
         if up < 70:
             time.sleep(70 - up)

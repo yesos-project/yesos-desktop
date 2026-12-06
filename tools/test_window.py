@@ -362,7 +362,10 @@ def dock(surf, wall, w, h, probe):
     xs = dock_xs(probe.ndock, probe.sep)
     dw = xs[-1] + DOCK_ICON + 2 * DOCK_PADX
     X, Y = (w - dw) // 2, h - STRIP
-    content = unpack(tb_ground(wall, X, Y, dw, DOCK_H, DOCK_ALPHA))
+    import test_widgets as twg
+    g = tb_ground(wall, X, Y, dw, DOCK_H, DOCK_ALPHA)
+    twg.plate_model(g)                              # the backdrop plate, drawn into the ground once
+    content = unpack(g)
     for k, x in enumerate(xs):
         td.sprite(content, probe.sprite[k], DOCK_PADX + x, DOCK_PADY, DOCK_ICON, DOCK_ICON, TEXT)
     c = pack(content)
@@ -492,7 +495,9 @@ def put_glyph(img, x, y, cp, color):
 
 def compose(w, h, wins, focus, ptr):
     """Same as compose() in src/desktop.c, for the whole screen; wins bottom to top."""
+    import test_widgets as twg
     surf = pack(wallpaper(w, h))
+    twg.widgets(surf, w, h, ti.PROBE)               # the panels below the windows: the widgets' column
     for win in wins:
         if not win.minimized:
             draw_window(surf, win, focus)

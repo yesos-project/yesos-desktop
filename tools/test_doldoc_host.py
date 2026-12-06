@@ -32,7 +32,8 @@ ROOT = os.path.dirname(HERE)
 CORE = os.path.join(ROOT, "core")
 DD_MAX_ENTRIES = 4096
 DD_MAX_SOURCE = 256 * 1024
-KINDS = ["TEXT", "NEWLINE", "BUTTON", "LINK", "CHECK", "TREE", "SPRITE", "VALUE", "BAR", "LIST", "ERROR"]
+SVC_MAX_ITEMS = int(re.search(r"#define SVC_MAX_ITEMS\s+(\d+)", open(os.path.join(ROOT, "include", "svc.h")).read()).group(1))
+KINDS = ["TEXT", "NEWLINE", "BUTTON", "LINK", "CHECK", "TREE", "SPRITE", "VALUE", "BAR", "LIST", "ERROR", "CLOCK", "GAUGE"]
 
 DRIVER = r'''
 #include <stdio.h>
@@ -86,7 +87,7 @@ static int check(Dd* d) {
     if (!printable(d->title, DD_TITLE_MAX - 1)) return 0;
     for (U32 i = 0; i < d->count; i++) {
         DdEntry* e = &d->e[i];
-        if ((unsigned)e->kind > DD_ERROR) return 0;
+        if ((unsigned)e->kind > DD_GAUGE) return 0;
         if (!printable(e->text, DD_TEXT_MAX) || !printable(e->action, DD_ACTION_MAX - 1)) return 0;
     }
     if (d->count == DD_MAX_ENTRIES && d->e[d->count - 1].kind != DD_ERROR) return 0;
@@ -541,17 +542,19 @@ static int audio_main(void) {
 }
 
 static int svc_main(void) {
-    static SvcItem t[40];
-    static char names[40][8];
-    for (int i = 0; i < 40; i++) { snprintf(names[i], 8, "i%d", i); t[i] = (SvcItem){ names[i], val_one, NULL, NULL }; }
-    t[30] = (SvcItem){ "act", NULL, NULL, act_rec };
+    static SvcItem t[SVC_MAX_ITEMS + 8];
+    static char names[SVC_MAX_ITEMS + 8][8];
+    for (int i = 0; i < SVC_MAX_ITEMS + 8; i++) { snprintf(names[i], 8, "i%d", i); t[i] = (SvcItem){ names[i], val_one, NULL, NULL }; }
+    t[SVC_MAX_ITEMS - 2] = (SvcItem){ "act", NULL, NULL, act_rec };
     SvcItem bad[2] = { { "a", NULL, NULL, NULL }, { "", NULL, NULL, NULL } };
     printf("badname %d find_a %d\n", (int)svc_register(bad, 2), svc_find("a") != NULL);
     printf("empty %d null %d\n", (int)svc_register(t, 0), (int)svc_register(NULL, 3));
-    printf("fill30 %d\n", (int)svc_register(t, 30));
-    printf("three %d find_act %d\n", (int)svc_register(t + 30, 3), svc_find("act") != NULL);
-    printf("two %d find_i31 %d find_i32 %d\n", (int)svc_register(t + 30, 2), svc_find("i31") != NULL, svc_find("i32") != NULL);
-    printf("one_more %d\n", (int)svc_register(t + 32, 1));
+    char last[8], next[8];
+    snprintf(last, 8, "i%d", SVC_MAX_ITEMS - 1); snprintf(next, 8, "i%d", SVC_MAX_ITEMS);
+    printf("fill %d\n", (int)svc_register(t, SVC_MAX_ITEMS - 2));
+    printf("three %d find_act %d\n", (int)svc_register(t + SVC_MAX_ITEMS - 2, 3), svc_find("act") != NULL);
+    printf("two %d find_last %d find_next %d\n", (int)svc_register(t + SVC_MAX_ITEMS - 2, 2), svc_find(last) != NULL, svc_find(next) != NULL);
+    printf("one_more %d\n", (int)svc_register(t + SVC_MAX_ITEMS, 1));
     printf("find_none %d find_null %d\n", svc_find("zz") != NULL, svc_find(NULL) != NULL);
     printf("act_unknown %d noact %d\n", (int)svc_act("zz", "1"), (int)svc_act("i3", "1"));
     printf("act %d", (int)svc_act("act", "7")); printf(" arg=[%s]", s_arg);
@@ -1175,6 +1178,29 @@ def test_shell_tags():
           "a badge is hit, a plain VAL is not")
 
 
+def test_widget_tags():
+    """Phase 3: CLOCK[,size] and GAUGE,"name",size[,"label"]: live elements with bounded sizes."""
+    e = entry("$$CLOCK$$")
+    check((e.kind, e.num, e.text) == ("CLOCK", 96, "sys.time"), f"CLOCK: the default size 96, bound to sys.time ({e.kind}, {e.num}, {e.text})")
+    e = entry("$$CLOCK,120$$")
+    check((e.kind, e.num) == ("CLOCK", 120), "CLOCK,120: the size kept")
+    for bad in ("$$CLOCK,23$$", "$$CLOCK,257$$", '$$CLOCK,"a"$$', "$$CLOCK,96,1$$", "$$CLOCK,$$"):
+        check(kinds(bad) == ["ERROR"], f"CLOCK refused: {bad}")
+    check(kinds("$$CLOCK,24$$$$CLOCK,256$$") == ["CLOCK", "CLOCK"], "CLOCK sizes 24 and 256 are the bounds")
+    e = entry('$$GAUGE,"sys.hart.0",56,"H0"$$')
+    check((e.kind, e.text, e.num, e.action) == ("GAUGE", "sys.hart.0", 56, "H0"), "GAUGE with a label: name, size and label kept")
+    check(entry('$$GAUGE,"x",24$$').action == "", "GAUGE without a label has none")
+    for bad in ('$$GAUGE,"x"$$', '$$GAUGE,"x",23$$', '$$GAUGE,"x",129$$', '$$GAUGE,"x",56,"123456789"$$',
+                '$$GAUGE,"x",56,"a",1$$', '$$GAUGE,x,56$$'):
+        check(kinds(bad) == ["ERROR"], f"GAUGE refused: {bad}")
+    L = layout('$$CLOCK,40$$$$GAUGE,"a",56$$$$GAUGE,"b",100$$', 1000)
+    check([r[1:5] for r in L.rows] == [(0, 0, 40, 40), (48, 0, 64, 74), (120, 0, 100, 118)],
+          f"CLOCK is size x size, GAUGE max(size, 64) x (size + 18), each with the gap after it ({[r[1:5] for r in L.rows]})")
+    many = "".join('$$GAUGE,"g",24$$' for _ in range(70))
+    k = kinds(many)
+    check(k.count("GAUGE") == 64 and "ERROR" in k, "CLOCK and GAUGE count as live elements: the 65th is an error")
+
+
 def icon_pixels(sid, cw, ch, x, y, w, h):
     r = subprocess.run([EXE, "icon", str(sid), str(cw), str(ch), str(x), str(y), str(w), str(h)], capture_output=True)
     vals = [int(v, 16) for v in r.stdout.decode().split()]
@@ -1360,9 +1386,10 @@ def main():
             ("a" * 40, "1\t" + "a" * 15 + "\t"), ("p " + "9" * 40, "1\tp\t" + "9" * 15)]
     sv = svc_run()
     check("badname 0 find_a 0" in sv and "empty 0 null 0" in sv, "svc: a table with an empty name, an empty or a NULL table adds nothing")
-    check("fill30 1" in sv and "three 0 find_act 0" in sv and "two 1 find_i31 1 find_i32 0" in sv,
-          "svc: 32 items in all; a table that does not fit adds none of its items")
-    check("one_more 0" in sv and "[SVC] register: 1 items do not fit (32 of 32 used)" in sv, "svc: the 33rd item returns FALSE with a console line")
+    check("fill 1" in sv and "three 0 find_act 0" in sv and "two 1 find_last 1 find_next 0" in sv,
+          f"svc: {SVC_MAX_ITEMS} items in all; a table that does not fit adds none of its items")
+    check("one_more 0" in sv and f"[SVC] register: 1 items do not fit ({SVC_MAX_ITEMS} of {SVC_MAX_ITEMS} used)" in sv,
+          f"svc: item {SVC_MAX_ITEMS + 1} returns FALSE with a console line")
     check("find_none 0 find_null 0" in sv and "act_unknown 0 noact 0" in sv, "svc: an unknown name or an item without an action: FALSE, nothing runs")
     check("act 1 arg=[7] act_null 1 arg=[]" in sv, "svc: svc_act runs the action with its argument, \"\" for NULL")
     check(sv.count("[DOC] shell.n") == 18 and "doc set: all 16 shell values are in use" in sv and "n99=0" in sv,
@@ -1401,6 +1428,7 @@ def main():
     test_justified_layout()
     test_surface()
     test_shell_tags()
+    test_widget_tags()
     test_icons()
     test_readable_on_card()
     rc, out, err = fuzz(20000)

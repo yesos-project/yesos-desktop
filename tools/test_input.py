@@ -41,7 +41,7 @@ FONT = gen_font.load()
 # What the shell's panels show (include/shellbar.h, ShellProbe): read from the guest's memory through QMP
 # pmemsave at every screendump, so the models draw the values the kernel measured and painted.
 PROBE = None
-PROBE_SIZE = 256
+PROBE_SIZE = 512
 _probe_addr = None
 
 
@@ -52,6 +52,11 @@ class Probe:
         self.ndock, self.sep = struct.unpack_from("<Ii", data, 168)
         self.sprite = list(data[176:176 + self.ndock])
         self.run = list(data[216:216 + self.ndock])
+        # the widgets' column (include/widgets.h): placed or not, the clock's text, each gauge's value and hart
+        self.clock_on, self.harts_on, self.nharts = data[256], data[257], data[258]
+        self.clock = data[260:284].split(b"\0")[0].decode("latin-1")
+        self.hart = [data[284 + 12 * i:284 + 12 * (i + 1)].split(b"\0")[0].decode("latin-1") for i in range(8)]
+        self.hart_id = list(data[380:388])
 
     def __repr__(self):
         return f"Probe(vals={self.vals}, dock={list(zip(self.sprite, self.run))}, sep={self.sep})"
