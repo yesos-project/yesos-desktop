@@ -15,7 +15,7 @@ on a kernel whose memory protection is proven at every build.**
 
 <br>
 
-<img src="docs/screenshot.png" width="820" alt="YesOS Desktop in the Obsidian look at 1280x720: the top bar with the YesOS button, the focused window's title and the uptime, RAM and audio badges; the console window with a PCI listing and fsck, a file browser, and a text viewer showing WELCOME.TXT; the dock at the bottom with the terminal, files, About, Counter and Player icons and, after a separator, a generic icon for the viewer">
+<img src="docs/screenshot.png" width="820" alt="YesOS Desktop in the Obsidian look at 1280x720: the top bar with the YesOS button, the focused window's title and the uptime, heap and audio badges; the console window with a PCI listing and fsck, a file browser, and a text viewer showing WELCOME.TXT; the dock at the bottom with the terminal, files, About, Counter and Player icons and, after a separator, a generic icon for the viewer">
 
 <sub>The real screen: QEMU's <code>screendump</code> of YesOS Desktop, made by <code>tools/screenshot.py</code>. Nothing is drawn on top.</sub>
 
