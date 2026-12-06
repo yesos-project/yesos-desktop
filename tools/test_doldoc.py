@@ -349,22 +349,8 @@ class Pen:
         self.fill(x, y, 1, h, c)
         self.fill(x + w - 1, y, 1, h, c)
 
-    def curve(self, p0, p1, p2, p3, c, steps=16):
-        """Cubic Bezier by de Casteljau in Q16.16, `steps` segments."""
-        def lerp(a, b, t):
-            return ((65536 - t) * a[0] + t * b[0]) >> 16, ((65536 - t) * a[1] + t * b[1]) >> 16
-        a, b, d, e = ((v[0] * 65536, v[1] * 65536) for v in (p0, p1, p2, p3))
-        px, py = p0
-        for i in range(1, steps + 1):
-            t = i * (65536 // steps)
-            q0, q1, q2 = lerp(a, b, t), lerp(b, d, t), lerp(d, e, t)
-            r = lerp(lerp(q0, q1, t), lerp(q1, q2, t), t)
-            sx, sy = r[0] >> 16, r[1] >> 16
-            self.line(px, py, sx, sy, c)
-            px, py = sx, sy
 
 
-NODE = 0x2AA6C8
 
 
 def sprite(img, sid, x, y, w, h, fg):
@@ -376,13 +362,7 @@ def sprite(img, sid, x, y, w, h, fg):
         return
     p = Pen(img, x, y, min(w, 4096), min(h, 4096), fg)
     W, H = p.W, p.H
-    if sid == 2:                                                   # torus: two arcs and a node
-        cx, cy = W // 2, H // 2
-        p.curve((2, cy), (4, 2), (W - 4, 2), (W - 2, cy), fg)
-        p.curve((W - 2, cy), (W - 4, H - 2), (4, H - 2), (2, cy), fg)
-        p.fill(cx - 1, cy - 2, 3, 5, NODE)
-        p.fill(cx - 2, cy - 1, 5, 3, NODE)
-    elif sid in (3, 4):                                            # checkbox
+    if sid in (3, 4):                                            # checkbox
         p.outline(0, 0, W, H, fg)
         if sid == 3:
             for d in range(2):

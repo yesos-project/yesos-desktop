@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
+<defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8B5CF6"/><stop offset="1" stop-color="#4C1D95"/></linearGradient>
+<linearGradient id="hl" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".28"/><stop offset=".5" stop-color="#fff" stop-opacity="0"/></linearGradient>
+<linearGradient id="d" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset=".55" stop-color="#C4B5FD"/><stop offset="1" stop-color="#7C3AED"/></linearGradient>
+<linearGradient id="hole" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2E1065"/><stop offset="1" stop-color="#5B21B6"/></linearGradient></defs>
+<rect x="1.5" y="2.5" width="29" height="29" rx="7" fill="#000" opacity=".35"/>
+<rect x="1.5" y="1.5" width="29" height="29" rx="7" fill="url(#g)"/>
+<rect x="1.5" y="1.5" width="29" height="29" rx="7" fill="url(#hl)"/>
+<rect x="2" y="2" width="28" height="28" rx="6.5" fill="none" stroke="#fff" stroke-opacity=".18"/>
+<ellipse cx="16" cy="17.2" rx="10.5" ry="6.4" fill="#000" opacity=".25"/>
+<path fill-rule="evenodd" fill="url(#d)" d="M5.5 16a10.5 6.4 0 1 0 21 0a10.5 6.4 0 1 0 -21 0z M11.6 15.2a4.4 2.1 0 1 0 8.8 0a4.4 2.1 0 1 0 -8.8 0z"/>
+<path d="M11.6 15.2a4.4 2.1 0 0 1 8.8 0" fill="url(#hole)"/>
+<path d="M8 13.2a9 4 0 0 1 16 0" fill="none" stroke="#fff" stroke-opacity=".7" stroke-width="1" stroke-linecap="round"/>
+</svg>

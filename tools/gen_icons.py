@@ -23,7 +23,7 @@ OUT = os.path.join(ROOT, "src", "dd_icons.c")
 # (file name without .svg, the sprite id's name in doldoc.h), in the table's order.
 ICONS = [("terminal", "DD_SP_TERMINAL"), ("files", "DD_SP_FILES"), ("audio", "DD_SP_AUDIO"),
          ("system", "DD_SP_SYSTEM"), ("clock", "DD_SP_CLOCK"), ("logo", "DD_SP_LOGO"),
-         ("generic", "DD_SP_GENERIC"), ("counter", "DD_SP_COUNTER"), ("info", "DD_SP_INFO")]
+         ("generic", "DD_SP_GENERIC"), ("counter", "DD_SP_COUNTER"), ("info", "DD_SP_INFO"), ("torus", "DD_SP_TORUS")]
 SIZES = (32, 16)
 
 

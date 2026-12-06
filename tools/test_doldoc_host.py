@@ -362,7 +362,7 @@ static int sprite_main(void) {
                 if (v == 0x00FF0000u) red = 1;
             }
             if (id >= 1 && id <= DD_SP_LAST && w >= 12 && h >= 12) { if (!any) ink = 0; }
-            if (id >= DD_SP_TORUS && id <= DD_SP_TREE_SHUT && w >= 16 && h >= 16 && !red) fgok = 0;   /* the line drawings */
+            if (id >= DD_SP_CHECK_ON && id <= DD_SP_TREE_SHUT && w >= 16 && h >= 16 && !red) fgok = 0;   /* the line drawings */
             if ((id == 0 || id > DD_SP_LAST) && any) nothing = 0;
             gs_free(&g);
         }

@@ -13,7 +13,7 @@
 
 #define DD_ICON_BIG    32
 #define DD_ICON_SMALL  16
-#define DD_ICON_COUNT  9
+#define DD_ICON_COUNT  10
 
 typedef struct {
     U32        id;                      // DD_SP_*
