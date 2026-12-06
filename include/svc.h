@@ -22,7 +22,7 @@
 // The tables must outlive the program (static const). Version 1 holds at most
 // SVC_MAX_ITEMS items in all.
 
-#define SVC_MAX_ITEMS   32
+#define SVC_MAX_ITEMS   48
 #define SVC_SHELL_SLOTS 16             // `doc set`: values named shell.<name>
 #define SVC_SHELL_NAME  40             // longest <name>
 #define SVC_SHELL_VALUE 63             // longest value
@@ -60,6 +60,16 @@ U0 svc_audio_poll(U0);                 // from the main loop: moves the queue on
 #define SVC_MUSIC_NAME 64
 U32  svc_files_music_scan(U0);         // reads /MUSIC now; returns the number of files
 Bool svc_files_music_name(U32 row, char* out, U32 max);   // row of the cached listing
+
+// The sys service (svc_sys.c), read-only and measured: sys.time (the RTC, UTC), sys.uptime, sys.ram.used
+// and sys.ram.total (the kernel heap, KiB), sys.hart.N (hart 0: load 0..1000 over the last second; the
+// worker and cell harts: busy or idle; the key hart: reserved; offline). The main loop brackets
+// product_poll with svc_sys_loop_enter / svc_sys_loop_leave: that is what hart 0's load measures.
+U0  svc_sys_register(U0);
+U0  svc_sys_loop_enter(U0);
+U0  svc_sys_loop_leave(U0);
+I32 svc_sys_hart0_load(U0);            // permille over the last whole second, -1 before the first
+U0  svc_sys_hart(U32 hart, char* out, U32 max);   // the text of sys.hart.N
 
 U0 svc_init(U0);                       // registers the shell.* test items
 // `doc set <name> <value>`: args is the text after "doc set".

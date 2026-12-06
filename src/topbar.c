@@ -2,7 +2,7 @@
 // YesOS Desktop - the top bar (see shellbar.h): two panels holding built-in
 // documents, and the services their elements read. Every value shown is
 // read from the kernel when the document polls it: the focused window's
-// title, the uptime (CLINT mtime), the heap in use and the heap's size (MemStats:
+// title, the wall clock (the Goldfish RTC, UTC) or with no RTC the uptime (CLINT mtime), the heap in use and the heap's size (MemStats:
 // heap_used over heap_end - heap_start), the audio state (the audio service,
 // or no HD Audio).
 // ============================================================================
@@ -15,6 +15,7 @@
 #include "memory.h"
 #include "svc.h"
 #include "timer.h"
+#include "rtc.h"
 
 volatile ShellProbe topbar_probe;
 
@@ -43,7 +44,15 @@ static U0 val_title(char* out, U32 max) {
     out[max - 1] = '\0';
 }
 
+// The wall clock when there is an RTC ("14:05 UTC", whole minutes), else the uptime.
 static U0 val_uptime(char* out, U32 max) {
+    U64 secs;
+    if (rtc_seconds(&secs)) {
+        RtcTime t;
+        rtc_civil(secs, &t);
+        ksnprintf(out, max, "%02u:%02u UTC", (U64)t.hour, (U64)t.min);
+        return;
+    }
     U64 min = timer_get_uptime_ms() / 60000;
     ksnprintf(out, max, "Up %uh %02um", min / 60, min % 60);
 }
@@ -75,8 +84,10 @@ static U0 act_report(const char* arg) {
     (U0)arg;
     MemStats m = mem_get_stats();
     U64 ms = timer_get_uptime_ms();
-    kprintf("[TOPBAR] uptime %u.%03u s; heap in use %u of %u bytes (%u allocations)\n", ms / 1000, ms % 1000,
-            m.heap_used, m.heap_end - m.heap_start, m.num_allocations);
+    char now[32];
+    if (!rtc_format(now, sizeof(now))) StrNCpy(now, "no RTC", sizeof(now));
+    kprintf("[TOPBAR] uptime %u.%03u s; heap in use %u of %u bytes (%u allocations); time %s\n", ms / 1000, ms % 1000,
+            m.heap_used, m.heap_end - m.heap_start, m.num_allocations, now);
     desktop_front(0);
 }
 
