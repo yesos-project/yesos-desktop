@@ -84,6 +84,12 @@ static U0 paint_live(Dd* d, const DdEntry* e, Surface* s, I32 x, I32 y) {
     ground(d, e, s, x, y);
     if (e->kind == DD_CLOCK && (L->item || L->cell)) { dd_clock_draw(s, x, y, e->num, L->text); return; }
     if (e->kind == DD_GAUGE && (L->item || L->cell)) { dd_gauge_draw(s, x, y, e->w, e->num, e->action, L->text); return; }
+    if ((e->kind == DD_SPECTRUM || e->kind == DD_SCOPE) && L->src) {
+        if (!L->viz) return;
+        if (e->kind == DD_SPECTRUM) dd_spectrum_draw(s, x, y, e->w, e->h, (U32)e->num, L->viz->level, L->viz->peak);
+        else dd_scope_draw(s, x, y, e->w, e->h, e->xy, L->viz->samples, L->viz->frames);
+        return;
+    }
     if (!L->item && !L->cell) {                            // no such service: say so, cut to the box
         char m[DD_MARKER_MAX];
         marker(e, m);
@@ -174,6 +180,8 @@ U0 dd_paint_at(Dd* d, U32 i, Surface* s, I32 dx, I32 dy) {
     case DD_LIST:
     case DD_CLOCK:
     case DD_GAUGE:
+    case DD_SPECTRUM:
+    case DD_SCOPE:
         paint_live(d, e, s, x, y);
         break;
     default:                                           // NEWLINE

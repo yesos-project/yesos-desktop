@@ -930,6 +930,11 @@ static U0 desktop_bench(U0) {
     desktop_move(0, ox, oy);
     con->maximized = wasmax;
     g.moves = mv0;                                  // the bench is not a user's move
+    // One studio frame: the source read, the FFT, the elements moved on and repainted (only when one is on
+    // screen and its sound plays; the composing of their boxes is counted in).
+    U64 vp0 = g.composed_px, vt0 = instret();
+    Bool viz = dd_viz_now();
+    U64 vti = instret() - vt0, vpx = g.composed_px - vp0;
     U64 px = (U64)d->width * d->height, cpx = (U64)con->content.w * con->content.h;
     kprintf("desktop bench: compose %ux%u: %u instructions (%u.%02u per pixel)\n", (U64)d->width, (U64)d->height,
             tc, tc / px, tc * 100 / px % 100);
@@ -940,6 +945,8 @@ static U0 desktop_bench(U0) {
             rep, pxc, wrep, wpx);
     if (moved) kprintf("desktop bench: one drag step: %u instructions, %u pixels\n", dti, dpx);
     else kprintf("desktop bench: one drag step: not measured (the console window cannot move)\n");
+    if (viz) kprintf("desktop bench: one visualizer frame: %u instructions, %u pixels\n", vti, vpx);
+    else kprintf("desktop bench: one visualizer frame: not measured (no SPECTRUM or SCOPE on screen with its sound playing)\n");
     kprintf("desktop bench: retired instructions (minstret): meaningful only under QEMU -icount -smp 1, or on a board\n");
 }
 

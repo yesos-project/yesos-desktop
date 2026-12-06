@@ -16,6 +16,7 @@
 #include "vfs.h"
 #include "font.h"
 #include "timer.h"
+#include "studio.h"
 
 #define DD_STATUS_BG    THEME_DEEP
 #define DD_STATUS_TEXT  THEME_TEXT
@@ -31,6 +32,12 @@ U64 dd_panel_repaints;                 // the same for the panels' documents, co
 U64 dd_panel_px;
 U64 dd_widget_repaints;                // CLOCK and GAUGE, counted apart from both
 U64 dd_widget_px;
+U64 dd_viz_repaints;                   // SPECTRUM and SCOPE, counted apart from all of those
+U64 dd_viz_px;
+U64 dd_viz_frames;
+U64 dd_viz_skipped;
+static U32 s_viz_docs;                 // documents with a SPECTRUM or SCOPE
+static U64 s_next_viz;                 // uptime (ms) of the next studio frame
 static U32 s_bound;                    // documents (windows and panels) with at least one live element
 static U32 s_bound_panels;             // the panels among them
 static U64 s_next_poll;                // uptime (ms) of the next poll
@@ -188,8 +195,15 @@ static const CellVal* cell_val(const DdWin* dw, const char* name) {
 
 // Reads the value again: the document's cell's first (VAL and BAR), then the service.
 // TRUE if what the element shows has changed.
+static Bool is_viz(DdKind k) { return k == DD_SPECTRUM || k == DD_SCOPE; }
+
 static Bool refresh(const Window* w, const DdWin* dw, const DdEntry* e, DdLive* L) {
     Bool changed = FALSE;
+    if (is_viz(e->kind)) {                                 // the studio's frames move it; here only the source is found
+        if (L->src) return FALSE;
+        L->src = svc_source_find(e->text);
+        return L->src != NULL;
+    }
     char buf[DD_TEXT_MAX + 1];
     const CellVal* cv = e->kind == DD_LIST ? NULL : cell_val(dw, e->text);
     if (cv) {
@@ -229,7 +243,14 @@ static Bool refresh(const Window* w, const DdWin* dw, const DdEntry* e, DdLive* 
 }
 
 // Gives every VAL, BAR and LIST of d its DdLive (out of memory: none, and they paint nothing).
-static Bool is_live(DdKind k) { return k == DD_VALUE || k == DD_BAR || k == DD_LIST || k == DD_CLOCK || k == DD_GAUGE; }
+static Bool is_live(DdKind k) {
+    return k == DD_VALUE || k == DD_BAR || k == DD_LIST || k == DD_CLOCK || k == DD_GAUGE || is_viz(k);
+}
+
+static Bool has_viz(const Dd* d) {
+    for (U32 i = 0; d && i < d->nlive; i++) if (is_viz(d->e[d->live[i].entry].kind)) return TRUE;
+    return FALSE;
+}
 
 static U0 bind(const Window* w, const DdWin* dw, Dd* d) {
     U32 n = 0;
@@ -248,6 +269,10 @@ static U0 bind(const Window* w, const DdWin* dw, Dd* d) {
         L->level = -1;
         L->sig = 0;
         e->live = ++d->nlive;
+        if (is_viz(e->kind)) {
+            L->viz = (DdViz*)Malloc(sizeof(DdViz));       // out of memory: the element draws nothing
+            if (L->viz) MemSet(L->viz, 0, sizeof(DdViz));
+        }
         refresh(w, dw, e, L);
     }
 }
@@ -255,11 +280,13 @@ static U0 bind(const Window* w, const DdWin* dw, Dd* d) {
 // The window takes d in place of the one it has (freed), live elements bound.
 static U0 adopt(const Window* w, DdWin* dw, Dd* d) {
     if (dw->d && dw->d->nlive) { s_bound--; if (dw->panel) s_bound_panels--; }
+    if (has_viz(dw->d)) s_viz_docs--;
     dd_free(dw->d);
     dw->d = d;
     dw->scroll = 0;
     bind(w, dw, d);
     if (d->nlive) { s_bound++; if (dw->panel) s_bound_panels++; }
+    if (has_viz(d)) s_viz_docs++;
 }
 
 // Paints one live element again over its visible part and shows just that part.
@@ -278,7 +305,8 @@ static U0 repaint_live(Window* w, DdLive* L) {
     if (y0 + v.h > vh) v = surf_view(&area, x0, y0, v.w, vh - y0);   // not into the status line
     dd_paint_at(dw->d, L->entry, &v, x0, y0 + dw->scroll);
     desktop_show_rect(w, ox + x0, oy + y0, v.w, v.h);
-    if (e->kind == DD_CLOCK || e->kind == DD_GAUGE) { dd_widget_repaints++; dd_widget_px += (U64)v.w * (U64)v.h; }
+    if (is_viz(e->kind)) { dd_viz_repaints++; dd_viz_px += (U64)v.w * (U64)v.h; }
+    else if (e->kind == DD_CLOCK || e->kind == DD_GAUGE) { dd_widget_repaints++; dd_widget_px += (U64)v.w * (U64)v.h; }
     else if (dw->panel) { dd_panel_repaints++; dd_panel_px += (U64)v.w * (U64)v.h; }
     else { dd_repaints++; dd_repaint_px += (U64)v.w * (U64)v.h; }
     if (dw->on_live) dw->on_live(w);
@@ -559,9 +587,74 @@ U0 dd_poll_now(U0) {
     }
 }
 
+// ---- the studio's frames ------------------------------------------------------------------
+
+static I16 s_peek[2 * STUDIO_FFT_N];   // the frames of this studio frame
+static U64 s_power[STUDIO_FFT_N / 2];  // and their spectrum, once a frame
+
+// Is the element on screen: its window not minimised and the element inside the document's view.
+static Bool viz_shown(const Window* w, const DdWin* dw, const DdEntry* e) {
+    if (w->minimized || e->w <= 0 || e->h <= 0) return FALSE;
+    return e->y + e->h > dw->scroll && e->y < dw->scroll + view_h(w);
+}
+
+// One studio frame for every SPECTRUM and SCOPE on screen: their source read once (and the FFT run once, if a
+// SPECTRUM is among them), each element moved on and repainted over its own box. A source that is not playing
+// turns an element back to its idle picture once. A source that asks for the time back skips the frame for all.
+// TRUE if a frame was analysed.
+Bool dd_viz_now(U0) {
+    DesktopState* ds = desktop_state();
+    if (!s_viz_docs || !ds->on) return FALSE;
+    const SvcSource* got = NULL;                           // the source read this frame, and what it gave
+    I32 n = 0;
+    U32 rate = 0;
+    Bool fft = FALSE, analysed = FALSE;
+    for (U32 id = 0; id < ds->next_id; id++) {
+        Window* w = desktop_window(id);
+        if (!w || w->on_key != doc_key || !w->data) continue;
+        DdWin* dw = (DdWin*)w->data;
+        for (U32 i = 0; i < dw->d->nlive; i++) {
+            DdLive* L = &dw->d->live[i];
+            const DdEntry* e = &dw->d->e[L->entry];
+            if (!is_viz(e->kind) || !L->src || !L->viz || !viz_shown(w, dw, e)) continue;
+            if (L->src != got) {                           // (one source in practice: audio.peek)
+                got = L->src;
+                rate = 0;
+                n = got->peek(s_peek, STUDIO_FFT_N, &rate);
+                fft = FALSE;
+                if (n < 0) { dd_viz_skipped++; return FALSE; }   // the audio first: no frame now
+            }
+            DdViz* v = L->viz;
+            if (n <= 0) {                                  // not playing: the idle picture, once
+                if (!v->active) continue;
+                MemSet(v, 0, sizeof(DdViz));
+                repaint_live(w, L);
+                continue;
+            }
+            v->active = TRUE;
+            if (e->kind == DD_SPECTRUM) {
+                I16 now[STUDIO_BANDS_MAX];
+                if (!fft) { studio_power(s_peek, (U32)n, s_power); fft = TRUE; }
+                studio_bands(s_power, rate, (U32)e->num, now);
+                dd_spectrum_step(v->level, v->peak, v->hold, now, (U32)e->num);
+            } else {
+                v->frames = dd_scope_take(s_peek, (U32)n, v->samples);
+            }
+            analysed = TRUE;
+            repaint_live(w, L);
+        }
+    }
+    if (analysed) dd_viz_frames++;
+    return analysed;
+}
+
 U0 dd_poll(U0) {
     if (!s_bound) return;                                  // nothing live anywhere: one compare
     U64 now = timer_get_uptime_ms();
+    if (s_viz_docs && now >= s_next_viz) {                 // at most DD_VIZ_MS apart; late frames are not made up
+        s_next_viz = now + DD_VIZ_MS;
+        dd_viz_now();
+    }
     if (now < s_next_poll) return;
     s_next_poll = now + DD_POLL_MS;
     dd_poll_now();
@@ -577,6 +670,7 @@ static U0 doc_close(Window* w) {
     DdWin* dw = (DdWin*)w->data;
     if (!dw) return;
     if (dw->d && dw->d->nlive) { s_bound--; if (dw->panel) s_bound_panels--; }
+    if (has_viz(dw->d)) s_viz_docs--;
     if (dw->cell >= 0) apps_doc_closed(w->id, (U32)dw->cell, dw->gen);   // stops its cell
     dd_free(dw->d);
     Free(dw);
@@ -706,6 +800,8 @@ static Bool doc_run(const char* cmd) {
                 "panels: %u bound, %u element repaints, %u pixels repainted; widgets: %u element repaints, %u pixels repainted\n",
                 (U64)(s_bound - s_bound_panels), dd_repaints, desktop_state()->composed_px, dd_repaint_px, (U64)s_bound_panels,
                 dd_panel_repaints, dd_panel_px, dd_widget_repaints, dd_widget_px);
+        kprintf("Studio: %u document(s), %u frames analysed, %u skipped, %u element repaints, %u pixels repainted\n",
+                (U64)s_viz_docs, dd_viz_frames, dd_viz_skipped, dd_viz_repaints, dd_viz_px);
         return TRUE;
     }
     if (StrCmp(cmd, "doc") == 0 || shell_is_prefix("doc ", cmd)) {

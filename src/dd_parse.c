@@ -8,6 +8,7 @@
 // ============================================================================
 
 #include "doldoc.h"
+#include "studio.h"
 #include "memory.h"
 #include "theme.h"
 
@@ -46,6 +47,7 @@ typedef struct {
     char       tb[DD_TEXT_MAX + 1];// text being collected
     U32        tl;
     U32        nlive;              // VAL, BAR and LIST entries so far
+    U32        nviz;               // SPECTRUM and SCOPE entries so far
 } Parser;
 
 typedef struct { const char* p; const char* e; } Cur;   // cursor inside one tag
@@ -63,6 +65,8 @@ static U0 entry_init(DdEntry* e, DdKind kind, U32 fg, U32 bg) {
     e->x = e->y = e->w = e->h = 0;
     e->seg0 = e->segn = 0;
     e->live = 0;
+    e->aw = e->ah = 0;
+    e->xy = FALSE;
 }
 
 // Only printable ASCII reaches the document; a tab is a space, a carriage
@@ -128,6 +132,14 @@ static Bool live_slot(Parser* p) {
 }
 
 // "[bad tag: " + the start of the tag + "]"
+// A studio element: a live element, and at most DD_MAX_VIZ of them.
+static Bool viz_slot(Parser* p) {
+    if (p->nviz >= DD_MAX_VIZ) { error_msg(p, "[too many studio elements]"); return FALSE; }
+    if (!live_slot(p)) return FALSE;
+    p->nviz++;
+    return TRUE;
+}
+
 static U0 error_tag(Parser* p, const char* t, size_t len) {
     DdEntry* e = add(p, DD_ERROR, DD_C_RED, 0);
     if (!e) return;
@@ -348,6 +360,34 @@ static Bool do_tag(Parser* p, const char* t, size_t len) {
         }
         return TRUE;
     }
+    if (StrCmp(name, "SPECTRUM") == 0) {
+        n2 = DD_SPECTRUM_H;
+        if (!str_arg(&c, s1, DD_TEXT_MAX) || !comma(&c) || !num_arg(&c, &n1, STUDIO_BANDS_MAX) || n1 < STUDIO_BANDS_MIN) return FALSE;
+        if (!at_end(&c) && (!comma(&c) || !num_arg(&c, &n2, DD_VIZ_MAX) || n2 < DD_SPECTRUM_H_MIN)) return FALSE;
+        if (!at_end(&c)) return FALSE;
+        if (!viz_slot(p)) return TRUE;
+        e = add(p, DD_SPECTRUM, p->fg, 0);
+        if (e) { set_text(e, s1); e->num = n1; e->ah = n2; }
+        return TRUE;
+    }
+    if (StrCmp(name, "SCOPE") == 0) {
+        n1 = 0; n2 = DD_SCOPE_H;
+        Bool xy = FALSE;
+        if (!str_arg(&c, s1, DD_TEXT_MAX)) return FALSE;
+        if (!at_end(&c)) {
+            if (!comma(&c) || !num_arg(&c, &n1, DD_SCOPE_W_MAX) || (n1 && n1 < DD_SCOPE_MIN)) return FALSE;
+            if (!comma(&c) || !num_arg(&c, &n2, DD_VIZ_MAX) || n2 < DD_SCOPE_MIN) return FALSE;
+            if (!at_end(&c)) {
+                if (!comma(&c) || !str_arg(&c, s2, 7) || !at_end(&c)) return FALSE;
+                if (StrCmp(s2, "xy") == 0) xy = TRUE;
+                else if (StrCmp(s2, "wave") != 0) return FALSE;
+            }
+        }
+        if (!viz_slot(p)) return TRUE;
+        e = add(p, DD_SCOPE, p->fg, 0);
+        if (e) { set_text(e, s1); e->aw = n1; e->ah = n2; e->xy = xy; }
+        return TRUE;
+    }
     if (StrCmp(name, "BAR") == 0 || StrCmp(name, "LIST") == 0) {
         Bool bar = name[0] == 'B';
         if (!str_arg(&c, s1, DD_TEXT_MAX) || !comma(&c) || !num_arg(&c, &n1, bar ? DD_SP_MAX : DD_ROWS_MAX)
@@ -395,7 +435,7 @@ Dd* dd_parse(const char* src, size_t len) {
 
     Parser* p = (Parser*)Malloc(sizeof(Parser));
     if (!p) { Free(d); return NULL; }
-    p->d = d; p->s = src; p->n = src ? len : 0; p->i = 0; p->nlive = 0;
+    p->d = d; p->s = src; p->n = src ? len : 0; p->i = 0; p->nlive = 0; p->nviz = 0;
     p->cap = 0; p->oom = FALSE; p->full = FALSE;
     p->fg = DD_C_DEFAULT; p->tl = 0;
 
@@ -427,6 +467,9 @@ U0 dd_free(Dd* d) {
     if (!d) return;
     if (d->e) Free(d->e);
     if (d->segs) Free(d->segs);
-    if (d->live) Free(d->live);
+    if (d->live) {
+        for (U32 i = 0; i < d->nlive; i++) if (d->live[i].viz) Free(d->live[i].viz);
+        Free(d->live);
+    }
     Free(d);
 }

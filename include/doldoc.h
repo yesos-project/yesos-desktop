@@ -25,10 +25,16 @@
 // and the value / 10 as a percentage under it; a value that is not a number is a state, shown as text
 // under an empty ring; the label, at most DD_GAUGE_LABEL characters, in the ring's middle). CLOCK and
 // GAUGE are live elements like VAL (src/dd_widget.c draws them).
+// SPECTRUM,"name",bands[,h] (bands: STUDIO_BANDS_MIN..STUDIO_BANDS_MAX log-spaced bands of the
+// sound source `name`, as wide as the line, h pixels high, default DD_SPECTRUM_H, DD_SPECTRUM_H_MIN..DD_VIZ_MAX)
+// and SCOPE,"name"[,w,h[,"xy"]] (the waveform of both channels, w x h, w 0 or absent: as wide as the line, else
+// DD_SCOPE_MIN..DD_SCOPE_W_MAX, h default DD_SCOPE_H, DD_SCOPE_MIN..DD_VIZ_MAX; "xy": the mid/side picture instead) are the studio's
+// elements (src/dd_studio.c draws them): at most DD_MAX_VIZ a document, the rest are DD_ERROR. They show a
+// sample source (svc.h) only while it plays and the element is on screen (src/dd_window.c).
 
 #define DD_MAX_SOURCE   (256 * 1024)   // bytes of source accepted
 #define DD_MAX_ENTRIES  4096           // entries kept; the last one is DD_ERROR if cut
-#define DD_MAX_LIVE     64             // VAL, BAR and LIST per document (each costs every poll); the rest are DD_ERROR
+#define DD_MAX_LIVE     64             // VAL, BAR, LIST and the other live elements per document (each costs every poll); the rest are DD_ERROR
 #define DD_TAG_MAX      256            // characters between the $$ pair
 #define DD_TEXT_MAX     256            // characters in one text entry
 #define DD_TITLE_MAX    32             // APP title, with its NUL
@@ -39,7 +45,7 @@
 
 typedef enum {
     DD_TEXT, DD_NEWLINE, DD_BUTTON, DD_LINK, DD_CHECK, DD_TREE,
-    DD_SPRITE, DD_VALUE, DD_BAR, DD_LIST, DD_ERROR, DD_CLOCK, DD_GAUGE
+    DD_SPRITE, DD_VALUE, DD_BAR, DD_LIST, DD_ERROR, DD_CLOCK, DD_GAUGE, DD_SPECTRUM, DD_SCOPE
 } DdKind;
 
 #define DD_CLOCK_DEFAULT 96            // CLOCK's face, pixels across
@@ -50,6 +56,19 @@ typedef enum {
 #define DD_GAUGE_W_MIN   64            // a gauge's box is at least this wide: room for 8 characters under it
 #define DD_GAUGE_TEXT_H  18            // the line under the ring
 #define DD_CLOCK_SOURCE  "sys.time"    // the service a CLOCK binds to
+#define DD_MAX_VIZ       4             // SPECTRUM and SCOPE elements a document may have
+#define DD_VIZ_MAX       256           // the tallest studio element
+#define DD_SCOPE_W_MAX   1024          // the widest SCOPE asked
+#define DD_SPECTRUM_H    112
+#define DD_SPECTRUM_H_MIN 48
+#define DD_SPECTRUM_W_MIN 64
+#define DD_SCOPE_H       96
+#define DD_SCOPE_MIN     32            // a SCOPE's smallest side
+#define DD_SCOPE_FRAMES  512           // frames a SCOPE shows (from the first rising zero crossing of L)
+#define DD_VIZ_MS        50            // the studio's frames: at most 20 a second
+#define DD_BAR_FALL      80            // a bar falls at most this much a frame (of 1000)
+#define DD_PEAK_HOLD     10            // frames a peak mark holds before it falls
+#define DD_PEAK_FALL     20            // and how far it then falls a frame
 
 typedef struct {
     DdKind kind;
@@ -64,8 +83,19 @@ typedef struct {
     I32    x, y, w, h;                 // layout; SP: the size asked for (24 x 24 default)
     U32    seg0, segn;                 // layout: a TEXT in a justified paragraph is segn
                                        // pieces d->segs[seg0..], painted where they say
-    U32    live;                       // VAL, BAR, LIST, CLOCK, GAUGE: 1 + index in d->live once bound (src/dd_window.c), else 0
+    U32    live;                       // VAL, BAR, LIST, CLOCK, GAUGE, SPECTRUM, SCOPE: 1 + index in d->live once bound
+                                       // (src/dd_window.c), else 0
+    I32    aw, ah;                     // SPECTRUM, SCOPE: the size asked (aw 0: the line's width)
+    Bool   xy;                         // SCOPE: the XY picture
 } DdEntry;
+
+// What a SPECTRUM or SCOPE shows (src/dd_window.c keeps it; idle: the picture with no sound).
+typedef struct {
+    Bool active;                       // showing a sound that plays
+    I16  level[32], peak[32], hold[32];   // SPECTRUM: per band, 0..1000 (hold: frames left)
+    U32  frames;                       // SCOPE: frames in samples
+    I16  samples[2 * DD_SCOPE_FRAMES];
+} DdViz;
 
 // What a bound VAL, BAR or LIST shows (src/dd_window.c fills it, dd_paint draws it).
 typedef struct {
@@ -76,6 +106,8 @@ typedef struct {
     I32            sel, top;           // LIST: selected row (-1: none), first row shown
     U32            sig;                // LIST: a hash of the rows shown
     Bool           cell;               // VAL, BAR: the value is the document's cell's (text), not a service's
+    const SvcSource* src;              // SPECTRUM, SCOPE: the sample source, NULL until found
+    DdViz*         viz;                // SPECTRUM, SCOPE: what it shows (NULL: out of memory, nothing drawn)
 } DdLive;
 
 // Sprite ids (SP entries, and the CB and TR marks). 0 and unknown ids draw nothing.
@@ -233,6 +265,11 @@ Bool dd_cell_set(Window* w, U32 cell, U32 gen, const char* name, const char* val
 U0   dd_set_status(Window* w, const char* msg);          // the status line of a document window (a menu too)
 U0   dd_cell_ended(Window* w, const char* how);            // status line: the values are frozen
 U0 dd_poll_now(U0);                        // the same pass with no 100 ms limit (desktop bench)
+// The studio's frame (dd_poll runs it every DD_VIZ_MS while a document has a SPECTRUM or SCOPE): for the ones on
+// screen, the source read once (the FFT once if a SPECTRUM is shown), each moved on and repainted over its box;
+// back to the idle picture once when the source stops playing; nothing at all, counted in dd_viz_skipped, when
+// the source says the sound needs the time. TRUE if a frame was analysed (desktop bench calls it directly).
+Bool dd_viz_now(U0);
 
 // Panels (desktop.h) hold built-in documents: no status line, no scrolling, no keys; the document starts
 // (padx, pady) into the panel and its live elements are painted on the panel's ground. dd_panel_set
@@ -252,6 +289,10 @@ extern U64 dd_panel_repaints;               // the same two for the panels' docu
 extern U64 dd_panel_px;
 extern U64 dd_widget_repaints;              // the same two for CLOCK and GAUGE elements, wherever they are, apart
 extern U64 dd_widget_px;                    //   from both (a clock repaints every second)
+extern U64 dd_viz_repaints;                 // the same two for SPECTRUM and SCOPE elements, apart from all three
+extern U64 dd_viz_px;
+extern U64 dd_viz_frames;                   // studio frames analysed (a source read, the FFT run if a SPECTRUM is shown)
+extern U64 dd_viz_skipped;                  // frames skipped because the sound's ring was low (the audio comes first)
 
 // The widgets' drawing (src/dd_widget.c), on the ground already painted, clipped to s. dd_clock_draw: a face
 // d pixels across in the box (x, y, d, d), "UTC" in it and, if text holds a time ("... HH:MM:SS ..." as
@@ -263,5 +304,20 @@ U0   dd_gauge_draw(Surface* s, I32 x, I32 y, I32 w, I32 d, const char* label, co
 Bool dd_clock_hms(const char* text, I32* h, I32* m, I32* sec);
 // A gauge's value: decimal digits only, 0..1000 (more is 1000); -1 for anything else (a state).
 I32  dd_gauge_number(const char* text);
+
+// The studio's drawing (src/dd_studio.c), whole inside the box (x, y, w, h), clipped to s. dd_spectrum_draw: a
+// panel with "SPECTRUM", the bands as columns of 3-pixel segments (2 lit), lit up to level (cyan, amber above
+// 60% of the height, red above 85%), the segment at peak in the text colour, frequency labels under them where
+// those frequencies fall. Nothing if w < DD_SPECTRUM_W_MIN, h < DD_SPECTRUM_H_MIN or bands out of range.
+// dd_scope_draw: the waveform of `frames` stereo frames (L cyan over R amber) on a graticule, or a flat line
+// with fewer than 2; xy: each frame a dot at (side, mid) in a ring, a centre dot with none. Nothing if a side
+// is under DD_SCOPE_MIN. dd_scope_take copies at most DD_SCOPE_FRAMES frames from the first rising zero crossing
+// of L in the first half of `frames` (or from 0) to out; the number copied. dd_spectrum_step moves the bars and
+// peaks a frame on toward `now` (NULL: silence): a bar rises at once and falls DD_BAR_FALL at most; a peak
+// follows a rise, holds DD_PEAK_HOLD frames, then falls DD_PEAK_FALL a frame, never below its bar.
+U0   dd_spectrum_draw(Surface* s, I32 x, I32 y, I32 w, I32 h, U32 bands, const I16* level, const I16* peak);
+U0   dd_scope_draw(Surface* s, I32 x, I32 y, I32 w, I32 h, Bool xy, const I16* stereo, U32 frames);
+U32  dd_scope_take(const I16* stereo, U32 frames, I16* out);
+U0   dd_spectrum_step(I16* level, I16* peak, I16* hold, const I16* now, U32 bands);
 
 #endif // DOLDOC_H
