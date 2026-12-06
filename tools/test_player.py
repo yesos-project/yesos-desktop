@@ -2,7 +2,7 @@
 """
 The player (Task 9): an application that is a folder and a document. Boots
 YesOS Desktop with a display, keyboard, tablet and an HD Audio controller, a
-/MUSIC folder with four tracks and no /APPS (so the default apps are written),
+/MUSIC folder with five tracks and no /APPS (so the default apps are written),
 and drives the player only by clicks and keys sent through QMP.
 
 Checks, in this order:
@@ -25,6 +25,11 @@ Checks, in this order:
  * dragging the window while a track plays leaves the underruns at 0 (the
    figure is QEMU's HD Audio model, not real hardware);
  * Play with the paused track's row selected resumes it, another row plays that row;
+ * the sound studio, on a 1 kHz tone (T1K.WAV): the format and length are the file's; at most 20 studio
+   frames a second, each repainting the spectrum, the scope and the XY scope over their own boxes only;
+   on screen the spectrum lights the band of 1 kHz at -6 dB and leaves the far bands dark, the scope's
+   trace spans the tone's amplitude, the XY scope shows a vertical line; 0 underruns, as the `audio`
+   command counts them; stopped or minimised, no studio frame; the idle studio pixel for pixel;
  * a third boot, one hart under -icount: a document of 4 000 lists of 1 024 rows costs at most
    POLL_LIMIT instructions a pass, and a /MUSIC over 128 entries is reported once.
 Non-zero exit status on failure.
@@ -48,6 +53,7 @@ import test_doldoc as td  # noqa: E402
 import test_services as ts  # noqa: E402
 import test_launcher as tl  # noqa: E402
 import test_audio as ta  # noqa: E402
+import test_studio_host as tsth  # noqa: E402
 import redsea_injector  # noqa: E402
 
 harness = ti.harness
@@ -58,33 +64,99 @@ RATE = 48000
 COLS, ROWS = 72, 24
 STATUS = "/APPS/PLAYER/APP.DD"
 APPS = [("ABOUT", "About", 14), ("COUNTER", "Counter", 1), ("PLAYER", "Player", 9)]
-TRACKS = {"A.WAV": 30, "B.WAV": 30, "C.WAV": 4, "D.WAV": 15}      # seconds
+TRACKS = {"A.WAV": 30, "B.WAV": 30, "C.WAV": 4, "D.WAV": 15, "T1K.WAV": 40}      # seconds; T1K.WAV: a 1 kHz tone
+TONE_HZ, TONE_AMP = 1000, 0.5
+td.COLORS.update({"CYAN": 0x38BDF8, "WHITE": 0xE2E8F0, "EMERALD": 0x10B981, "GOLD": 0xF59E0B})
 
 
 # ---- the model: the document of the player ---------------------------------------------------
 
+class Viz(td.E):
+    """A SPECTRUM or SCOPE: laid out as a box (td.layout's sprite rule gives the same place), drawn by the
+    models of tools/test_studio_host.py."""
+
+    def __init__(self, kind, name, w, h, num=0, xy=False):
+        super().__init__("SPRITE", "torus", td.DEF, w=w, h=h)
+        self.studio, self.name, self.num, self.xy = kind, name, num, xy
+
+
+class StudioDoc(ts.SvcDoc):
+    def spectrum(self, name, bands, h):
+        self.src += f'$$SPECTRUM,"{name}",{bands},{h}$$'
+        self.e.append(Viz("SPECTRUM", name, COLS * 8, h, num=bands))
+
+    def scope(self, name, w, h, xy=False):
+        self.src += f'$$SCOPE,"{name}",{w},{h}' + (',"xy"' if xy else "") + "$$"
+        self.e.append(Viz("SCOPE", name, w, h, xy=xy))
+
+
 def player_doc():
     """The document, built with the rules of the grammar (after its APP line)."""
-    d = ts.SvcDoc()
-    d.sp("audio", 32, 32)
-    d.text(" Player")
-    d.nl()
-    d.lst("files.music", 8)                 # a list takes its own line: no newline after it
-    d.val("audio.title", 24)
+    d = StudioDoc()
+    d.color("CYAN")
+    d.text("Track  ")
+    d.color("WHITE")
+    d.val("audio.title", 40)
     d.text(" ")
+    d.color("EMERALD")
     d.val("audio.state", 8)
     d.nl()
-    d.bar("audio.pos", 400)
+    d.color("CYAN")
+    d.bar("audio.pos", 440)
+    d.color("GOLD")
+    d.val("audio.time", 15)
     d.nl()
-    for i, (label, action) in enumerate([("Play", "audio.play"), ("Pause", "audio.pause"), ("Stop", "audio.stop"),
-                                         ("Prev", "audio.prev"), ("Next", "audio.next")]):
-        if i:
-            d.text(" ")
+    d.color("WHITE")
+    for label, action in [("PLAY", "audio.play"), ("PAUSE", "audio.pause"), ("STOP", "audio.stop"),
+                          ("|<<", "audio.prev"), (">>|", "audio.next")]:
         d.bt(label, action)
     d.nl()
-    d.text("Up and Down choose a track, Enter plays it.")
+    d.spectrum("audio.peek", 24, 96)        # a line of its own: no newline after it
+    d.scope("audio.peek", 488, 72)
+    d.scope("audio.peek", 80, 72, xy=True)
     d.nl()
+    d.color("CYAN")
+    d.text("Format    ")
+    d.color("WHITE")
+    d.val("audio.format", 50)
+    d.nl()
+    d.color("CYAN")
+    d.text("Ring      ")
+    d.color("WHITE")
+    d.val("audio.ring", 30)
+    d.text(" ")
+    d.color("CYAN")
+    d.text("Underruns ")
+    d.color("WHITE")
+    d.val("audio.underruns", 10)
+    d.nl()
+    d.tr("TRACKS  (Up and Down choose, Enter plays)")
+    d.lst("files.music", 5)
     return d
+
+
+def studio_picture(entries, st):
+    """The window's contents: ts.picture's rules, with the studio's elements idle (no sound is shown in a
+    picture: they are compared while stopped or paused)."""
+    img = np.zeros((ROWS * 16, COLS * 8, 3), np.uint8)
+    img[:] = ti.rgb(ts.PAPER)
+    td.layout(entries, COLS * 8)
+    view = img[:ts.VIEW_H]
+    for e in entries:
+        if hasattr(e, "studio"):
+            box = np.zeros((e.h, e.w), np.int64)
+            if e.studio == "SPECTRUM":
+                tsth.spectrum_model(box, 0, 0, e.w, e.h, e.num, [0] * e.num, [0] * e.num, tw.put_glyph_p)
+            else:
+                tsth.scope_model(box, 0, 0, e.w, e.h, e.xy, [], 0, tw.put_glyph_p)
+            view[e.y:e.y + e.h, e.x:e.x + e.w] = np.stack([(box >> 16) & 255, (box >> 8) & 255, box & 255], -1)
+        elif hasattr(e, "live"):
+            ts.paint_live(e, view, st)
+        else:
+            td.paint([e], view, 0)
+    td.fill(img, 0, ts.VIEW_H, COLS * 8, 16, td.ST_BG)
+    td.string(img, 8, ts.VIEW_H, STATUS[:COLS - 2], td.ST_FG)
+    return img
 
 
 def c_document(path):
@@ -105,7 +177,8 @@ class Shown(ts.State):
     def __init__(self):
         super().__init__()
         self.files = sorted(TRACKS)
-        self.vals = {"files.music": "", "audio.title": "", "audio.state": "stopped", "audio.pos": "0"}
+        self.vals = {"files.music": "", "audio.title": "", "audio.state": "stopped", "audio.pos": "0",
+                     "audio.time": "0:00 / 0:00", "audio.format": "", "audio.ring": "idle", "audio.underruns": "0"}
 
     def listrow(self, r):
         return self.files[r] if 0 <= r < len(self.files) else None
@@ -116,6 +189,10 @@ def named_of(d, name):
 
 
 def track(seconds, seed):
+    if seed is None:                        # the tone: TONE_AMP of full scale in both channels
+        t = np.arange(int(seconds * RATE)) / RATE
+        x = np.round(TONE_AMP * 32767 * np.sin(2 * np.pi * TONE_HZ * t)).astype(np.int16)
+        return np.stack([x, x], axis=1)
     rng = np.random.default_rng(seed)
     n = int(seconds * RATE)
     mag = rng.integers(1, 20000, (n, 2))
@@ -166,6 +243,26 @@ def audio_rate(vm, seconds):
 
 class PlayerGone(Exception):
     """The player window did not open: the check says so and the run ends."""
+
+
+def studio(vm):
+    """The Studio line of `doc status`: (frames analysed, skipped, element repaints, pixels repainted)."""
+    m = vm.send("doc status", 1.0)
+    r = re.search(r"Studio: \d+ document\(s\), (\d+) frames analysed, (\d+) skipped, (\d+) element repaints, (\d+) pixels repainted",
+                  vm.since(m))
+    return tuple(int(v) for v in r.groups()) if r else (-1, -1, -1, -1)
+
+
+STUDIO_PX = COLS * 8 * 96 + 488 * 72 + 80 * 72     # the three studio elements' boxes
+
+
+def status(vm):
+    """One `doc status`: (dd_repaints, the Studio line's figures)."""
+    m = vm.send("doc status", 1.0)
+    out = vm.since(m)
+    r = re.search(r"(\d+) element repaints", out)
+    v = re.search(r"Studio: \d+ document\(s\), (\d+) frames analysed, (\d+) skipped, (\d+) element repaints, (\d+) pixels repainted", out)
+    return int(r.group(1)) if r else -1, tuple(int(x) for x in v.groups()) if v else (-1, -1, -1, -1)
 
 
 def repaints(vm):
@@ -278,7 +375,7 @@ def main():
     wav = os.path.join(tmpdir, "out.wav")
     shutil.copyfile(harness.SRC_DISK, disk)
     for i, (n, secs) in enumerate(sorted(TRACKS.items())):
-        data = ta.wav_bytes(RATE, 2, track(secs, 10 + i))
+        data = ta.wav_bytes(RATE, 2, track(secs, None if n == "T1K.WAV" else 10 + i))
         check(redsea_injector.inject_bytes(disk, data, f"MUSIC/{n}"), f"MUSIC/{n} ({secs} s) put on the disk")
 
     vm = PlayerVM(disk, 40000 + os.getpid() % 20000, qmp, wav)
@@ -314,9 +411,13 @@ def run(vm, shot, d_files=None):
         def screen(label, extra=()):
             s.clear_terminal()
             con.content = s.client()
-            win.content = ts.picture(d.e, st, STATUS)
+            win.content = studio_picture(d.e, st)
             got = vm.screendump(shot)
             want = tw.compose(W, H, [con, win] + list(extra), win.id, s.ptr)
+            if st.vals["audio.state"] != "stopped":         # the ring's fill moves by blocks even while paused
+                e = named_of(d, "audio.ring")
+                x0, y0 = win.x + tw.B + e.x, win.y + tw.B + tw.T + e.y
+                want[y0:y0 + e.h, x0:x0 + e.w] = got[y0:y0 + e.h, x0:x0 + e.w]
             td.compare(got, want, label)
             dump = os.environ.get("PLAYER_DUMP")
             if dump and got.shape == want.shape and np.any(got != want):
@@ -341,6 +442,7 @@ def run(vm, shot, d_files=None):
             return win.x + tw.B + e.x + 20, win.y + tw.B + tw.T + e.y + r * ts.LIST_ROW + 4
 
         def button(label):
+            label = {"Play": "PLAY", "Pause": "PAUSE", "Stop": "STOP", "Prev": "|<<", "Next": ">>|"}[label]
             return next(e for e in d.e if e.kind == "BUTTON" and e.text == label)
 
         def open_player():
@@ -370,6 +472,8 @@ def run(vm, shot, d_files=None):
             st.vals["audio.title"] = get(vm, "audio.title")
             st.vals["audio.state"] = get(vm, "audio.state")
             st.vals["audio.pos"] = get(vm, "audio.pos")
+            for n in ("audio.time", "audio.format", "audio.ring", "audio.underruns"):
+                st.vals[n] = get(vm, n)
 
         def pos():
             return int(get(vm, "audio.pos") or -1)
@@ -467,10 +571,11 @@ def run(vm, shot, d_files=None):
         click(*tw.min_box(win), 1.0)
         check(tl.windows(vm)[pid][4] == ", minimized", "the minimise box minimises the player")
         f0 = audio_counts(vm)
-        r0 = repaints(vm)
+        r0, v0 = status(vm)
         time.sleep(2.0)
-        r1 = repaints(vm)
+        r1, v1 = status(vm)
         f1 = audio_counts(vm)
+        check(v1[0] == v0[0] and v1[2] == v0[2], f"minimised: no studio frame is analysed or repainted ({v0} -> {v1})")
         check(get(vm, "audio.state") == "playing" and f1[1] > f0[1], f"minimised: playback continues (frames played {f0[1]} -> {f1[1]})")
         check(r1 == r0, f"minimised: dd_repaints stops growing ({r0} -> {r1})")
         click(*tw.dock_icon(4, vm.read_probe()), 1.0)             # Console, Files, About, Counter, Player
@@ -482,6 +587,57 @@ def run(vm, shot, d_files=None):
         screen("restored: shows the current values (paused to hold them)")
         vm.send("svc act audio.pause", 0.8)
 
+        # ---- 4b: the studio, on a 1 kHz tone -----------------------------------------------------
+        vm.send("svc act audio.stop", 0.6)
+        vm.send("svc act audio.play 4", 1.5)             # T1K.WAV: row 4 of A, B, C, D, T1K
+        check(get(vm, "audio.title") == "T1K.WAV" and get(vm, "audio.state") == "playing", "the tone plays (T1K.WAV)")
+        check(get(vm, "audio.format") == "48000 Hz 16-bit stereo", f"truth: audio.format is the file's ({get(vm, 'audio.format')!r})")
+        tm = get(vm, "audio.time") or ""
+        check(tm.endswith("/ 0:40"), f"truth: audio.time ends with the track's length, 0:40 ({tm!r})")
+        v0, t0 = studio(vm), time.time()
+        time.sleep(3.0)
+        v1, t1 = studio(vm), time.time()
+        n, skipped, rep, px = (v1[i] - v0[i] for i in range(4))
+        check(0 < n <= 20.5 * (t1 - t0) + 1, f"playing and on screen: {n} studio frames in {t1 - t0:.1f} s (at most 20 a second)")
+        check(rep == 3 * n and px == n * STUDIO_PX,
+              f"each frame repaints the three elements over their own boxes only: {rep} repaints, {px} pixels for {n} frames "
+              f"({STUDIO_PX} a frame)")
+        got = vm.screendump(shot)
+        ox, oy = win.x + tw.B, win.y + tw.B + tw.T
+        sp = next(e for e in d.e if getattr(e, "studio", "") == "SPECTRUM")
+        wave, xyb = [e for e in d.e if getattr(e, "studio", "") == "SCOPE"]
+        on = {tuple(ti.rgb(c)) for c in (tsth.ACCENT, tsth.AMBER, tsth.RUBY)}
+        nseg, cw = (sp.h - 36) // 3, (sp.w - 16) // 24
+        x0, base = 8 + (sp.w - 16 - 24 * cw) // 2, 18 + nseg * 3
+        lit = [sum(tuple(got[oy + sp.y + base - 3 * k - 3, ox + sp.x + x0 + b * cw + 1]) in on for k in range(nseg)) for b in range(24)]
+        band = max(b for b in range(24) if tsth.edge(b, 24, 1) <= TONE_HZ)
+        top = int(np.argmax(lit))
+        far = [lit[b] for b in range(24) if abs(b - band) >= 5]
+        check(abs(top - band) <= 1 and max(lit) >= nseg * 7 // 10 and max(far) <= 2,
+              f"truth: the spectrum on screen lights the band of 1 kHz (band {band}) at -6 dB, the far bands dark: {lit}")
+        acc = tuple(ti.rgb(tsth.ACCENT))
+        box = got[oy + wave.y + 18:oy + wave.y + wave.h - 1, ox + wave.x + 1:ox + wave.x + wave.w - 1]
+        ys = np.nonzero(np.all(box == acc, axis=2))[0] + 18
+        ph = wave.h - 19
+        mid, amp = 18 + ph // 2, ph // 2 - 1
+        pk = int(TONE_AMP * 32767) * amp // 32768
+        check(len(ys) > 0 and abs(int(ys.min()) - (mid - pk)) <= 1 and abs(int(ys.max()) - (mid + pk)) <= 1,
+              f"truth: the scope's trace spans the tone's amplitude, rows {mid - pk}..{mid + pk} "
+              f"({(int(ys.min()), int(ys.max())) if len(ys) else None})")
+        box = got[oy + xyb.y + 1:oy + xyb.y + xyb.h - 1, ox + xyb.x + 1:ox + xyb.x + xyb.w - 1]
+        xs = set((np.nonzero(np.all(box == acc, axis=2))[1] + 1).tolist())
+        check(xs == {xyb.w // 2}, f"truth: in the XY scope the tone (the same in both channels) is a vertical line at the middle ({sorted(xs)[:8]})")
+        u = audio_counts(vm)
+        check(u[2] == 0, f"with the studio running: {u[2]} underrun(s) (QEMU's HD Audio model)")
+        check(get(vm, "audio.underruns") == str(u[2]), "truth: audio.underruns is the `audio` command's count")
+        vm.send("svc act audio.stop", 0.8)
+        v2 = studio(vm)
+        time.sleep(1.5)
+        v3 = studio(vm)
+        check(v3[0] == v2[0] and v3[2] == v2[2], f"stopped: no studio frame is analysed or repainted ({v2} -> {v3})")
+        sync()
+        screen("stopped after the tone: the studio idle again (empty bands, flat traces)")
+
         # ---- 5: a deleted track, and the last one ---------------------------------------------
         vm.send("svc act audio.stop", 0.6)
         click(*row_xy(0))
@@ -489,7 +645,7 @@ def run(vm, shot, d_files=None):
         press(button("Play"), 1.2)                       # the queue: A, B, C, D
         check(get(vm, "audio.title") == "A.WAV", "Play on row 0: A.WAV; the queue holds the four files")
         vm.send("rm /MUSIC/C.WAV", 0.8)
-        st.files = ["A.WAV", "B.WAV", "D.WAV"]
+        st.files = ["A.WAV", "B.WAV", "D.WAV", "T1K.WAV"]
         press(button("Next"), 1.0)
         check(get(vm, "audio.title") == "B.WAV", "Next: B.WAV")
         m = vm.send("svc act audio.next", 1.5)
@@ -502,7 +658,7 @@ def run(vm, shot, d_files=None):
         check(0 < pos_d < 1000, f"D.WAV is part way ({pos_d})")
         t0 = time.time()
         ended = False
-        while time.time() - t0 < 40:
+        while time.time() - t0 < 80:
             if get(vm, "audio.state") == "stopped":
                 ended = True
                 break
