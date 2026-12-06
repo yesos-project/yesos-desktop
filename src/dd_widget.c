@@ -17,6 +17,8 @@ extern const I16 g_sine_q15[1024];
 #define DD_CH            16
 #define CLOCK_FACE       THEME_DEEP
 #define CLOCK_RIM        THEME_BORDER
+#define CLOCK_BEZEL      THEME_RAISED
+#define DD_CLOCK_NUMERALS 96            // numerals and minute ticks from this size
 #define CLOCK_TICK       THEME_MUTED
 #define CLOCK_TICK_MAJOR THEME_TEXT     // 12, 3, 6 and 9
 #define CLOCK_HAND       THEME_TEXT
@@ -30,12 +32,13 @@ static I32 sin_q(U32 a) { return g_sine_q15[a & 1023]; }
 static I32 cos_q(U32 a) { return g_sine_q15[(a + 256) & 1023]; }
 static I32 q15(I64 v) { return (I32)((v + 16384) >> 15); }       // rounded, half up (arithmetic shift)
 
-// t pixels from (cx, cy) at angle a (1024ths of a turn, clockwise from 12): one dot of side `th`.
+// t pixels from (cx, cy) at angle a (1024ths of a turn, clockwise from 12): one dot of side `th`
+// centred on that point (th / 2 to its left and above).
 static U0 dot(Surface* s, I32 cx, I32 cy, I32 t, U32 a, I32 th, U32 rgb) {
-    surf_fill(s, cx + q15((I64)t * sin_q(a)), cy - q15((I64)t * cos_q(a)), th, th, rgb);
+    surf_fill(s, cx + q15((I64)t * sin_q(a)) - th / 2, cy - q15((I64)t * cos_q(a)) - th / 2, th, th, rgb);
 }
 
-// A ray from r0 to r1 pixels out (both included).
+// A ray from r0 to r1 pixels out (both included; r0 < 0 is a tail behind the centre).
 static U0 ray(Surface* s, I32 cx, I32 cy, I32 r0, I32 r1, U32 a, I32 th, U32 rgb) {
     for (I32 t = r0; t <= r1; t++) dot(s, cx, cy, t, a, th, rgb);
 }
@@ -59,22 +62,36 @@ static U0 text_at(Surface* s, I32 x, I32 y, const char* t, I32 n, U32 rgb) {
     for (I32 k = 0; k < n; k++) surf_glyph(s, x + k * DD_CW, y, (U32)(U8)t[k], rgb, 0, FALSE);
 }
 
+// The face: a bezel, a tick a minute and a longer one an hour (longest at 12, 3, 6 and 9), the
+// numerals 12, 3, 6 and 9 when the face is at least DD_CLOCK_NUMERALS across, "UTC" above the
+// centre; then the hour, minute and second hands (the second with a tail) and the hub.
 U0 dd_clock_draw(Surface* s, I32 x, I32 y, I32 d, const char* text) {
     if (d < DD_WIDGET_MIN) return;
     I32 cx = x + d / 2, cy = y + d / 2, r = d / 2 - 1;
-    surf_circle(s, cx, cy, r, CLOCK_FACE);
-    surf_ring(s, cx, cy, r, CLOCK_RIM, 255);
-    for (U32 k = 0; k < 12; k++) {
-        Bool major = k % 3 == 0;
-        ray(s, cx, cy, r - (major ? 8 : 5), r - 3, k * 256 / 3, 1, major ? CLOCK_TICK_MAJOR : CLOCK_TICK);
+    surf_circle(s, cx, cy, r, CLOCK_RIM);
+    surf_circle(s, cx, cy, r - 2, CLOCK_FACE);
+    surf_ring(s, cx, cy, r - 2, CLOCK_BEZEL, 255);
+    for (U32 k = 0; k < 60; k++) {
+        U32 a = k * 256 / 15;
+        if (k % 15 == 0)     ray(s, cx, cy, r - 12, r - 5, a, 2, CLOCK_TICK_MAJOR);
+        else if (k % 5 == 0) ray(s, cx, cy, r - 9, r - 5, a, 2, CLOCK_TICK_MAJOR);
+        else if (d >= DD_CLOCK_NUMERALS) ray(s, cx, cy, r - 6, r - 5, a, 1, CLOCK_TICK);
     }
-    text_at(s, cx - 3 * DD_CW / 2, cy + r / 3 - 4, "UTC", 3, CLOCK_LABEL);
+    if (d >= DD_CLOCK_NUMERALS) {
+        I32 n = r - 22;
+        text_at(s, cx - DD_CW, cy - n - 8, "12", 2, CLOCK_LABEL);
+        text_at(s, cx + n - DD_CW / 2, cy - 8, "3", 1, CLOCK_LABEL);
+        text_at(s, cx - DD_CW / 2, cy + n - 8, "6", 1, CLOCK_LABEL);
+        text_at(s, cx - n - DD_CW / 2, cy - 8, "9", 1, CLOCK_LABEL);
+        text_at(s, cx - 3 * DD_CW / 2, cy - r * 3 / 10 - 12, "UTC", 3, CLOCK_TICK);
+    }
     I32 h, m, sec;
     if (!dd_clock_hms(text, &h, &m, &sec)) return;     // no time: the face alone
-    ray(s, cx, cy, 0, r * 5 / 10, (U32)(((h % 12) * 60 + m) * 1024 / 720), 2, CLOCK_HAND);
-    ray(s, cx, cy, 0, r * 8 / 10, (U32)((m * 60 + sec) * 1024 / 3600), 2, CLOCK_HAND);
-    ray(s, cx, cy, 0, r - 6, (U32)(sec * 1024 / 60), 1, CLOCK_SECOND);
-    surf_circle(s, cx, cy, 3, CLOCK_SECOND);
+    ray(s, cx, cy, -3, r * 5 / 10, (U32)(((h % 12) * 60 + m) * 1024 / 720), 3, CLOCK_HAND);
+    ray(s, cx, cy, -3, r * 75 / 100, (U32)((m * 60 + sec) * 1024 / 3600), 2, CLOCK_HAND);
+    ray(s, cx, cy, -(r / 5), r - 8, (U32)(sec * 1024 / 60), 1, CLOCK_SECOND);
+    surf_circle(s, cx, cy, 4, CLOCK_HAND);
+    surf_circle(s, cx, cy, 2, CLOCK_SECOND);
 }
 
 I32 dd_gauge_number(const char* t) {

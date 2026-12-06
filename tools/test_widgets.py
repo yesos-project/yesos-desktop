@@ -89,7 +89,7 @@ def fill(surf, x, y, w, h, rgb):
 
 def ray(surf, cx, cy, r0, r1, a, th, rgb):
     for t in range(r0, r1 + 1):
-        fill(surf, cx + q15(t * sin_q(a)), cy - q15(t * cos_q(a)), th, th, rgb)
+        fill(surf, cx + q15(t * sin_q(a)) - th // 2, cy - q15(t * cos_q(a)) - th // 2, th, th, rgb)
 
 
 def clock_hms(t):
@@ -118,25 +118,41 @@ def text_at(surf, x, y, text, color, glyph):
         glyph(surf, x + 8 * k, y, ord(ch), color)
 
 
+CLOCK_NUMERALS = 96
+
+
 def clock_model(surf, x, y, d, text, glyph=None):
     if d < WIDGET_MIN:
         return
     sh_, sw_ = surf.shape
     cx, cy, r = x + d // 2, y + d // 2, d // 2 - 1
-    tsh.m_circle(sw_, sh_, surf, cx, cy, r, DEEP)
-    tsh.m_ring(sw_, sh_, surf, cx, cy, r, BORDER, 255)
-    for k in range(12):
-        major = k % 3 == 0
-        ray(surf, cx, cy, r - (8 if major else 5), r - 3, k * 256 // 3, 1, TEXT if major else MUTED)
-    text_at(surf, cx - 12, cy + r // 3 - 4, "UTC", TEXT, glyph)
+    tsh.m_circle(sw_, sh_, surf, cx, cy, r, BORDER)
+    tsh.m_circle(sw_, sh_, surf, cx, cy, r - 2, DEEP)
+    tsh.m_ring(sw_, sh_, surf, cx, cy, r - 2, RAISED, 255)
+    for k in range(60):
+        a = k * 256 // 15
+        if k % 15 == 0:
+            ray(surf, cx, cy, r - 12, r - 5, a, 2, TEXT)
+        elif k % 5 == 0:
+            ray(surf, cx, cy, r - 9, r - 5, a, 2, TEXT)
+        elif d >= CLOCK_NUMERALS:
+            ray(surf, cx, cy, r - 6, r - 5, a, 1, MUTED)
+    if d >= CLOCK_NUMERALS:
+        n = r - 22
+        text_at(surf, cx - 8, cy - n - 8, "12", TEXT, glyph)
+        text_at(surf, cx + n - 4, cy - 8, "3", TEXT, glyph)
+        text_at(surf, cx - 4, cy + n - 8, "6", TEXT, glyph)
+        text_at(surf, cx - n - 4, cy - 8, "9", TEXT, glyph)
+        text_at(surf, cx - 12, cy - r * 3 // 10 - 12, "UTC", MUTED, glyph)
     hms = clock_hms(text)
     if hms is None:
         return
     h, m, s = hms
-    ray(surf, cx, cy, 0, r * 5 // 10, ((h % 12) * 60 + m) * 1024 // 720, 2, TEXT)
-    ray(surf, cx, cy, 0, r * 8 // 10, (m * 60 + s) * 1024 // 3600, 2, TEXT)
-    ray(surf, cx, cy, 0, r - 6, s * 1024 // 60, 1, ACCENT)
-    tsh.m_circle(sw_, sh_, surf, cx, cy, 3, ACCENT)
+    ray(surf, cx, cy, -3, r * 5 // 10, ((h % 12) * 60 + m) * 1024 // 720, 3, TEXT)
+    ray(surf, cx, cy, -3, r * 75 // 100, (m * 60 + s) * 1024 // 3600, 2, TEXT)
+    ray(surf, cx, cy, -(r // 5), r - 8, s * 1024 // 60, 1, ACCENT)
+    tsh.m_circle(sw_, sh_, surf, cx, cy, 4, TEXT)
+    tsh.m_circle(sw_, sh_, surf, cx, cy, 2, ACCENT)
 
 
 def gauge_cover(d, v):
