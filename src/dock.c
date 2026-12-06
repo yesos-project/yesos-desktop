@@ -14,6 +14,7 @@
 #include "memory.h"
 #include "shell.h"
 #include "svc.h"
+#include "frame.h"
 
 #define DOCK_SRC_MAX   (DOCK_MAX * 96)
 #define DOCK_STEP      (DOCK_ICON + 8)  // an icon and the layout's gap after a sprite
@@ -155,6 +156,34 @@ static U0 overlay(Window* w) {
     topbar_probe.seq++;
 }
 
+// The backdrop plate, drawn once into the ground when the dock is placed (so every repaint copies it): a
+// vertical gradient from DOCK_PLATE_TOP to DOCK_PLATE_BOTTOM blended at DOCK_PLATE_ALPHA, a one-pixel
+// DOCK_PLATE_EDGE outline that follows the rounded corners (quarter rings of radius FRAME_RADIUS - 1) and a
+// highlight along its second row, as the title bars have.
+static U0 plate(Surface* g) {
+    I32 w = g->w, h = g->h, r = FRAME_RADIUS;
+    if (w < 2 * r || h < 2 * r) return;
+    for (I32 i = 0; i < h; i++) {
+        U32 c = 0;
+        for (I32 sh = 0; sh < 24; sh += 8) {
+            I32 t = (I32)((DOCK_PLATE_TOP >> sh) & 255), b = (I32)((DOCK_PLATE_BOTTOM >> sh) & 255);
+            c |= (U32)(t + (b - t) * i / (h - 1)) << sh;
+        }
+        surf_tint(g, 0, i, w, 1, c, DOCK_PLATE_ALPHA);
+    }
+    surf_fill(g, r, 0, w - 2 * r, 1, DOCK_PLATE_EDGE);
+    surf_fill(g, r, h - 1, w - 2 * r, 1, DOCK_PLATE_EDGE);
+    surf_fill(g, 0, r, 1, h - 2 * r, DOCK_PLATE_EDGE);
+    surf_fill(g, w - 1, r, 1, h - 2 * r, DOCK_PLATE_EDGE);
+    Surface c0 = surf_view(g, 0, 0, r, r), c1 = surf_view(g, w - r, 0, r, r);
+    Surface c2 = surf_view(g, 0, h - r, r, r), c3 = surf_view(g, w - r, h - r, r, r);
+    surf_ring(&c0, r - 1, r - 1, r - 1, DOCK_PLATE_EDGE, 255);
+    surf_ring(&c1, 0, r - 1, r - 1, DOCK_PLATE_EDGE, 255);
+    surf_ring(&c2, r - 1, 0, r - 1, DOCK_PLATE_EDGE, 255);
+    surf_ring(&c3, 0, 0, r - 1, DOCK_PLATE_EDGE, 255);
+    surf_tint(g, r, 1, w - 2 * r, 1, DOCK_PLATE_HILITE, DOCK_PLATE_HILITE_A);
+}
+
 U0 dock_rebuild(U0) {
     DisplayState* d = display_state();
     if (!s_panel || !d->ready || !desktop_state()->on) return;
@@ -170,6 +199,7 @@ U0 dock_rebuild(U0) {
     U32 w = (U32)(cw + 2 * DOCK_PADX);
     // desktop_panel_place composes the old place and the new one (with the ground only), dd_panel_draw the icons.
     if (!desktop_panel_place(s_panel, ((I32)d->width - (I32)w) / 2, (I32)d->height - DOCK_STRIP, w, DOCK_H)) return;
+    plate(&s_panel->ground);
     dd_panel_draw(s_panel);
 }
 
