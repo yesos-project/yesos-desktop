@@ -33,7 +33,7 @@ CORE = os.path.join(ROOT, "core")
 DD_MAX_ENTRIES = 4096
 DD_MAX_SOURCE = 256 * 1024
 SVC_MAX_ITEMS = int(re.search(r"#define SVC_MAX_ITEMS\s+(\d+)", open(os.path.join(ROOT, "include", "svc.h")).read()).group(1))
-KINDS = ["TEXT", "NEWLINE", "BUTTON", "LINK", "CHECK", "TREE", "SPRITE", "VALUE", "BAR", "LIST", "ERROR", "CLOCK", "GAUGE"]
+KINDS = ["TEXT", "NEWLINE", "BUTTON", "LINK", "CHECK", "TREE", "SPRITE", "VALUE", "BAR", "LIST", "ERROR", "CLOCK", "GAUGE", "SPECTRUM", "SCOPE"]
 
 DRIVER = r'''
 #include <stdio.h>
@@ -87,7 +87,7 @@ static int check(Dd* d) {
     if (!printable(d->title, DD_TITLE_MAX - 1)) return 0;
     for (U32 i = 0; i < d->count; i++) {
         DdEntry* e = &d->e[i];
-        if ((unsigned)e->kind > DD_GAUGE) return 0;
+        if ((unsigned)e->kind > DD_SCOPE) return 0;
         if (!printable(e->text, DD_TEXT_MAX) || !printable(e->action, DD_ACTION_MAX - 1)) return 0;
     }
     if (d->count == DD_MAX_ENTRIES && d->e[d->count - 1].kind != DD_ERROR) return 0;
@@ -481,6 +481,11 @@ const char* audio_start_file(const char* path, AudioDoneFn done, U0* ctx) {
 Bool audio_pause(Bool on) { printf("pause %d\n", (int)on); fa_paused = on; return TRUE; }
 Bool audio_paused(U0) { return fa_paused; }
 Bool audio_position(U32* p) { *p = 0; return TRUE; }
+U32 hda_queued_frames(U0) { return 12000; }
+static int fa_peeks;
+I32 hda_peek(I16* out, U32 frames) { fa_peeks++; for (U32 i = 0; i < 2 * frames; i++) out[i] = (I16)i; return (I32)frames; }
+Bool audio_clock(U32* heard, U32* total) { *heard = 83500; *total = 3600000; return TRUE; }
+Bool audio_format(char* out, U32 max) { snprintf(out, max, "44100 Hz 16-bit mono"); return TRUE; }
 static void audio_val(const char* n) {
     char v[80] = ""; svc_find(n)->value(v, sizeof v); printf("%s=[%s]\n", n, v);
 }
@@ -498,6 +503,12 @@ static int audio_main(void) {
     svc_act("audio.play", "0");
     for (int i = 0; i < 5; i++) svc_audio_poll();
     audio_val("audio.state");
+    {   // stopped: the studio's values and source say so
+        const SvcSource* src = svc_source_find("audio.peek");
+        I16 buf[8]; U32 rate = 0;
+        audio_val("audio.time"); audio_val("audio.format"); audio_val("audio.ring"); audio_val("audio.underruns");
+        printf("peek_found %d stopped %d peeks %d\n", src != NULL, src ? (int)src->peek(buf, 4, &rate) : -9, fa_peeks);
+    }
     printf("mark allfail\n");
     // a track ends, and Play on another row comes before the poll: that end is not acted on
     fa_fail = 0;
@@ -510,8 +521,20 @@ static int audio_main(void) {
     // Play on the paused track resumes; another row plays; the same row with another file there plays it
     svc_act("audio.play", "1");
     svc_act("audio.pause", "");
+    {   // paused: no samples
+        I16 buf[8]; U32 rate = 0;
+        printf("paused_peek %d\n", (int)svc_source_find("audio.peek")->peek(buf, 4, &rate));
+    }
     svc_act("audio.play", "1");
     audio_val("audio.state");
+    {   // playing: the values from the sound, and the ring's frames
+        I16 buf[8] = { 0 }; U32 rate = 0;
+        fa_state.running = TRUE; fa_state.rate = 48000; fa_state.underruns = 3;
+        audio_val("audio.time"); audio_val("audio.format"); audio_val("audio.ring"); audio_val("audio.underruns");
+        I32 n = svc_source_find("audio.peek")->peek(buf, 4, &rate);
+        printf("playing_peek %d rate %u last %d\n", (int)n, rate, buf[7]);
+        fa_state.running = FALSE;
+    }
     printf("mark resume\n");
     svc_act("audio.pause", "");
     svc_act("audio.play", "0");
@@ -773,8 +796,16 @@ def test_audio_queue():
     a = parts["advance"]
     check(a.count("start /MUSIC/C.WAV") == 1 and "start /MUSIC/D" not in a and "audio.title=[C.WAV]" in a,
           "Play on a row before the poll saw a track end: that end is dropped, nothing is skipped")
+    a = parts["allfail"]
+    check("audio.time=[0:00 / 0:00]" in a and "audio.format=[]" in a and "audio.ring=[idle]" in a and "audio.underruns=[0]" in a
+          and "peek_found 1 stopped 0 peeks 0" in a,
+          "stopped: audio.time 0:00 / 0:00, no format, the ring idle, underruns 0; audio.peek exists and gives nothing, the ring untouched")
     a = parts["resume"]
-    check(a.count("start /MUSIC/B.WAV") == 1 and "pause 1\npause 0" in a and "audio.state=[playing]" in a,
+    check("paused_peek 0" in a, "paused: audio.peek gives nothing")
+    check("audio.time=[1:23 / 60:00]" in a and "audio.format=[44100 Hz 16-bit mono]" in a
+          and "audio.ring=[12000 / 16384 frames, 250 ms]" in a and "audio.underruns=[3]" in a and "playing_peek 4 rate 48000 last 7" in a,
+          "playing: audio.time m:ss / m:ss, the format, the ring's fill in frames and ms, the underruns; audio.peek gives the ring's frames and the rate")
+    check(a.count("start /MUSIC/B.WAV") == 1 and "pause 1\npaused_peek 0\npause 0" in a and "audio.state=[playing]" in a,
           "audio.play with the row of the paused track resumes it: no second start")
     a = parts["other"]
     check("start /MUSIC/A.WAV" in a and "audio.title=[A.WAV]" in a, "audio.play with another row while paused plays that row")
@@ -1021,6 +1052,7 @@ def fuzz(seeds):
         '$$APP,"Player",3$$\n$$RED$$Hello $$WHITE$$world\n$$BT,"Go","open:A.DD"$$ $$LK,"x","audio.pause"$$\n',
         '$$TR,"Section"$$\n$$CB,"opt",12,1$$ $$SP,"torus",32,32$$\n$$VAL,"time"$$ $$BAR,"vol",300$$ $$LIST,"files",8$$\n',
         '$$JU,1$$' + 'word ' * 80 + '\n$$GOLD$$$$EMERALD$$$$MAGENTA$$$$CYAN$$$$YELLOW$$$$BLUE$$$$GREEN$$',
+        '$$SPECTRUM,"audio.peek",24,96$$$$SCOPE,"audio.peek",488,72$$$$SCOPE,"audio.peek",80,72,"xy"$$\n$$SCOPE,"a"$$x\n',
     ]
     recs = []
     for i in range(seeds):
@@ -1199,6 +1231,31 @@ def test_widget_tags():
     many = "".join('$$GAUGE,"g",24$$' for _ in range(70))
     k = kinds(many)
     check(k.count("GAUGE") == 64 and "ERROR" in k, "CLOCK and GAUGE count as live elements: the 65th is an error")
+
+
+def test_studio_tags():
+    """Phase 4: SPECTRUM,"name",bands[,h] and SCOPE,"name"[,w,h[,"xy"|"wave"]]: live elements, at most 4 a document."""
+    e = entry('$$SPECTRUM,"audio.peek",24$$')
+    check((e.kind, e.text, e.num) == ("SPECTRUM", "audio.peek", 24), f"SPECTRUM: name and bands ({e.kind}, {e.text}, {e.num})")
+    check(kinds('$$SPECTRUM,"a",4$$$$SPECTRUM,"a",32,256$$$$SPECTRUM,"a",8,48$$') == ["SPECTRUM"] * 3, "SPECTRUM: 4..32 bands, heights 48..256")
+    for bad in ('$$SPECTRUM,"a"$$', '$$SPECTRUM,"a",3$$', '$$SPECTRUM,"a",33$$', '$$SPECTRUM,"a",24,47$$', '$$SPECTRUM,"a",24,257$$',
+                '$$SPECTRUM,"a",24,96,1$$', '$$SPECTRUM,a,24$$', '$$SPECTRUM$$'):
+        check(kinds(bad) == ["ERROR"], f"SPECTRUM refused: {bad}")
+    check(entry('$$SCOPE,"audio.peek"$$').kind == "SCOPE", "SCOPE with a name only")
+    check(kinds('$$SCOPE,"a",0,32$$$$SCOPE,"a",32,256$$$$SCOPE,"a",1024,40,"xy"$$$$SCOPE,"a",80,80,"wave"$$') == ["SCOPE"] * 4,
+          "SCOPE: width 0 (the line's) or 32..1024, height 32..256, \"xy\" or \"wave\"")
+    for bad in ('$$SCOPE,"a",31,40$$', '$$SCOPE,"a",1025,40$$', '$$SCOPE,"a",40$$', '$$SCOPE,"a",40,31$$', '$$SCOPE,"a",40,257$$',
+                '$$SCOPE,"a",40,40,"yx"$$', '$$SCOPE,"a",40,40,"xy",1$$', '$$SCOPE,a$$', '$$SCOPE$$'):
+        check(kinds(bad) == ["ERROR"], f"SCOPE refused: {bad}")
+    L = layout('x$$SPECTRUM,"a",24,96$$$$SCOPE,"a",100,50$$$$SCOPE,"a",60,40,"xy"$$\n$$SCOPE,"a"$$y', 600)
+    rows = [r[:5] for r in L.rows]
+    check(rows == [("TEXT", 0, 0, 8, 16), ("SPECTRUM", 0, 18, 600, 96), ("SCOPE", 0, 114, 100, 50), ("SCOPE", 108, 114, 60, 40),
+                   ("NEWLINE", 176, 114, 0, 16), ("SCOPE", 0, 164, 600, 96), ("TEXT", 0, 260, 8, 16)],
+          f"SPECTRUM takes a line of its own, the window's width; SCOPE w x h with the gap after it, or a line of its own ({rows})")
+    k = kinds('$$SCOPE,"a"$$' * 6)
+    check(k.count("SCOPE") == 4 and k.count("ERROR") == 2, f"at most 4 studio elements a document; the 5th and 6th are errors ({k})")
+    k = kinds('$$GAUGE,"g",24$$' * 62 + '$$SCOPE,"a"$$' * 3)
+    check(k.count("SCOPE") == 2 and k.count("ERROR") == 1, "studio elements count as live elements: the 65th is an error")
 
 
 def icon_pixels(sid, cw, ch, x, y, w, h):
@@ -1429,6 +1486,7 @@ def main():
     test_surface()
     test_shell_tags()
     test_widget_tags()
+    test_studio_tags()
     test_icons()
     test_readable_on_card()
     rc, out, err = fuzz(20000)
