@@ -35,7 +35,8 @@ own tests.
 
 | What | Source |
 |---|---|
-| **Desktop**: overlapping windows with their own contents off the screen, composed only where something changed; drag, raise, resize, minimise, close; a **top bar** (the YesOS button, the focused window's title, uptime, heap and audio badges) and a **dock** (an icon per built-in and per app, a dot for what runs) | `src/desktop.c`, `src/surface.c`, `src/topbar.c`, `src/dock.c` |
+| **Desktop**: overlapping windows with their own contents off the screen, composed only where something changed; drag, raise, resize, minimise, close; a **top bar** (the YesOS button, the focused window's title, the UTC time (uptime with no RTC), heap and audio badges) and a **dock** (an icon per built-in and per app, a dot for what runs, on a backdrop plate) | `src/desktop.c`, `src/surface.c`, `src/topbar.c`, `src/dock.c` |
+| **Widgets**: a right-hand column of panels below the windows: an analog **clock** (`$$CLOCK$$`, the Goldfish RTC's time, UTC, repainted once a second, only its own rectangle; not shown with no RTC) and a **gauge per hart** (`$$GAUGE$$` rings bound to `sys.hart.N`: hart 0's measured load, the worker and cell harts busy or idle, the key hart "reserved" with no figure). The read-only **sys service**: `sys.time`, `sys.uptime`, `sys.ram.used`, `sys.ram.total` (the kernel heap, KiB), `sys.hart.N`. Every figure is measured | `src/rtc.c`, `src/svc_sys.c`, `src/dd_widget.c`, `src/widgets.c` |
 | **File browser** on the RedSea disk: open, play, view; copy, rename, delete, new folder | `src/files.c` |
 | **Text viewer**: UTF-8, tabs, scrolling | `src/files.c` |
 | **Apps in windows**: HolyQ programs run in an isolated PMP cell, each in its own window, with keys and pointer through `input()` | `src/apps.c` |
@@ -60,7 +61,7 @@ make                     # yesos.elf (771 432 bytes, text 391 564 as `size` coun
 make run-gui             # the screen in a window (UI=gtk, or UI=sdl): type there or in the terminal
 make run                 # serial console only (Ctrl-A X to quit), sound via PulseAudio
 make run AUDIO=none      # the same without sound (or AUDIO=pipewire, alsa)
-make test                # tools/test_*.py: desktop, audio, display, input, window, files, fileops, ... services, player_audio, launcher, player, app_logic
+make test                # tools/test_*.py: desktop, audio, display, input, window, files, fileops, ... services, player_audio, launcher, player, app_logic, widgets
 ```
 
 The default apps (About, Counter with its `MAIN.HQ`, and the Player) are written to `/APPS` only when
@@ -148,6 +149,24 @@ is measured today: see the
     icons: 28 at 1280x720, 16 at 800x600. When there are more entries, the entries that do not run
     are cut from the end; an icon that stands for an open window (a running app, a generic icon) is
     kept.
+  - The **widgets' column** (`src/widgets.c`, `include/widgets.h`): panels *below* the windows, 200
+    pixels wide, 16 from the right edge and below the top bar, 12 apart, tinted and rounded like the
+    dock: the clock panel (a 120-pixel `$$CLOCK$$`: face, ticks, hour, minute and second hands, `UTC`
+    in it; only with an RTC) and the hart panel (`Harts` and a 56-pixel `$$GAUGE$$` per hart online,
+    two a row, labelled `H0`..). A panel whose bottom would pass the dock's strip is not shown (at
+    800x600 both fit; at 640x400 only the clock). A gauge's value 0..1000 lights its arc that far round
+    and shows `N%` under it; any other value is a state shown as text under an empty ring. **Hart 0's
+    load** is the share of each whole second (CLINT mtime) that hart 0 spends working: the time inside
+    `product_poll` (audio, input, document polls, composing) plus whatever a gap between two passes of
+    the main loop lasts beyond one 1 ms timer tick (the loop sleeps in `wfi` and the tick wakes it, so
+    a longer gap is hart 0 busy elsewhere, such as a console command). It is about 3% idle under QEMU
+    and reaches 85% while the console runs `barrett bench`. A cell hart is `busy` while an app runs on
+    it, the worker hart while it runs a task, the key hart (hart 2) is `reserved`.
+  - The **time badge** shows the Goldfish RTC's time (`14:05 UTC`, QEMU virt's `rtc@101000`), read at
+    every poll; with no RTC (a reading before 2020) the uptime as before.
+  - The dock's **backdrop plate**: a gradient from `THEME_RAISED` to `THEME_CARD` blended at 110 over
+    its tinted ground, a `THEME_BORDER` outline following the rounded corners and a faint highlight
+    along its top, drawn once into the ground when the dock is placed.
   - **Windows** stay below the top bar and whole on the screen; they may go under the dock (it is
     narrower than the screen), but fitting and maximising use the area between the two. The box left
     of the close box (a white bar) **minimises** a window: it is no longer drawn and takes no presses,
@@ -554,7 +573,8 @@ the newer suites, faults were put in on purpose to see them caught (below).
 | `test_doldoc.py` | 74 | DolDoc windows pixel for pixel against a model of the layout and painting: `doc open` and Enter in the browser, checkbox and tree clicks, `open:` loading and its refusals (`..`, `/`, empty, sub-folders), scrolling with keys and the wheel (three lines a notch, clamped at both ends, a short document stays), clicks after scrolling and after dragging the grip, a binary file, memory given back on close; the bitmap icons at several sizes (and in a box under 16) and cut by the window edge, the sprite marks, justified paragraphs and their reflow |
 | `test_services.py` | 57 | live elements pixel for pixel: markers for unknown services, repaint within 200 ms of exactly the element's rectangle, a value cut to its box, nothing repainted or composed for 3 s, BAR clamped (0, 500, 1000, over, negative, text), LIST by click and arrows with its ends, the selected row as an argument, Enter, an unknown action, a minimised window not polled and right when restored, `doc set` limits |
 | `test_player_audio.py` | 44 | the audio and files services: `files.music` (only WAV files, sorted, an empty list with no `/MUSIC`, a deleted file gone within 2.5 s), the queue played in order bit for bit in the recording, a corrupt and a deleted file reported and skipped, pause inserting silence with no sample lost and the position held, stop, next on the last track, prev on the first and on others, bad and out-of-range rows, services that cannot write |
-| `test_doldoc_host.py` | 427 | the DolDoc parser, layout, line breaker and sprites, and the audio queue and music listing over a fake volume, built on the host with AddressSanitizer and UBSan: the 64 live elements of a document, a queue where no track starts stopping after one pass, Play before the poll saw a track end, resuming by name, the rescan at row 0; 20 000 fuzzed documents with out-of-memory injection, `dd_justify` against a brute force over every set of breaks, justified layout from the rules, `surf_line` and `dd_sprite` on surfaces ringed by guard words (clipping equals drawing on a larger canvas, any size or position is safe), the icons at 32 and 16 and in boxes under 16 against the bitmap model, `counter` and `info` names and `cross` refused, `src/dd_icons.c` regenerated identically when `rsvg-convert` is there |
+| `test_widgets.py` | 34 | the widgets: `src/dd_widget.c` on the host (ASan, UBSan) against the clock and gauge model, 160 drawings pixel for pixel, nothing outside the surface; in QEMU the whole screen with the column and the dock's plate pixel for pixel, a gauge per hart (H2 reserved, H3 busy while an app runs and idle after), truth: `sys.time` and the clock against the host's UTC within 2 s (no `-icount`), the time badge, `sys.uptime` against `uptime`, `sys.ram.*` against the heap's boot line and `desktop heap`, hart 0's load low when idle and high under console commands; the clock repainting once a second and only its rectangle, nothing else composed; 800x600 and 640x400 (the hart panel hidden) |
+| `test_doldoc_host.py` | 445 | the DolDoc parser, layout, line breaker and sprites, and the audio queue and music listing over a fake volume, built on the host with AddressSanitizer and UBSan: the 64 live elements of a document, a queue where no track starts stopping after one pass, Play before the poll saw a track end, resuming by name, the rescan at row 0; 20 000 fuzzed documents with out-of-memory injection, `dd_justify` against a brute force over every set of breaks, justified layout from the rules, `surf_line` and `dd_sprite` on surfaces ringed by guard words (clipping equals drawing on a larger canvas, any size or position is safe), the icons at 32 and 16 and in boxes under 16 against the bitmap model, `counter` and `info` names and `cross` refused, `src/dd_icons.c` regenerated identically when `rsvg-convert` is there |
 | `test_app_logic.py` | 89 | logic in apps: the seeded Counter pixel for pixel through Add and Reset (one and two digits), a second app that needs the busy cell refused with a message and nothing opened while a plain document app still opens, close frees the cell; the events a cell reads exactly (`0x40000000 \| n`, n up to 0x3FFFFFFF, an n over it an error marker); a numeric button with no cell; a hostile cell's `doc_set` with pointers into the kernel, into its code, wrapping the address space, null, an empty name, 64-byte strings (all refused, once on the console, the kernel up), a value that looks like markup shown as plain text with no button, service names that run nothing, another document's VAL of the same name untouched; the 17th name refused once; a tight `doc_set` loop with the console answering within 0.3 s and the repaints and composed pixels bounded by the 10 Hz poll; a cell that finished or faulted leaving its window with frozen values, a canvas app and a second document on the same cell unable to write into the older one, and closing the older window not stopping the newer app; a BAR driven by `doc_set` ("500", a non-number, a negative); `open:` to another page with the cell running (values kept, a numeric button still reaching the cell); a `MAIN.HQ` that does not compile; the Start menu coming back with the reason when the cell is busy, pixel for pixel; a name filling the last bytes of the cell's arena refused; a `MAIN.HQ` that used to stop hart 0 while it compiled (a token nothing consumes, 3000 parentheses, 66 locals) ending in a compile error and a console that answers |
 | `test_apps.py` | 19 | apps in cells: input events exactly, the window pixel for pixel, the console free while an app sleeps, close stops it, the PMP stops a hostile app |
 
@@ -676,7 +696,13 @@ name makes 5 checks fail.
 - One sound at a time; a WAV file is read into memory whole (heap 128 MiB).
 - A WAV started from the file browser or with `audio start` while the queue plays leaves the Player showing `stopped`; its Stop button still stops the sound.
 - `files.music` looks at the first 128 entries of `/MUSIC` and lists at most 64 files; past 128 a console line says so, once.
-- A document keeps 64 live elements (VAL, BAR, LIST); the rest are red `[too many live elements]` markers. A LIST longer than the window is compared only for the rows that fit, so a change off screen shows when those rows come into view.
+- Widgets: time is UTC only (there is no time zone setting); the no-RTC path (a reading before 2020: no
+  clock panel, the uptime badge) cannot be reached under QEMU virt, which always has its RTC, so it is not
+  tested. `sys.ram.*` are the kernel heap (what every allocation comes from), not the machine's RAM: the
+  core does not read the RAM size from the device tree. Hart 0's load counts the first millisecond of
+  every gap between loop passes as waiting, so it is a lower bound; a synchronous cell run
+  (`cell_run_program`) shows its hart idle, since hart 0 is blocked then and nothing repaints.
+- A document keeps 64 live elements (VAL, BAR, LIST, CLOCK, GAUGE); the rest are red `[too many live elements]` markers. A LIST longer than the window is compared only for the rows that fit, so a change off screen shows when those rows come into view.
 - "Repaint within 200 ms" in `test_services.py` proves that the poll fired: the harness reads the repaint count over the console, which takes longer than that, so it is not a measure of the latency.
 - A document app's cell has a watchdog of 10 minutes (`APPS_TIMEOUT_MS`), like a canvas app's: its program is stopped then and the window stays with its values frozen.
 - Size: the image's `.text` (268 KiB) and `.rodata` (113 KiB) are 381 KiB as `make` prints them (the ELF is 771 432 bytes); the core's README quoted 343 KiB, which was measured before the file browser, documents and apps existed. Logic in apps added about 5 KiB.
