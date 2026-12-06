@@ -18,6 +18,8 @@
 #include "svc.h"
 #include "launcher.h"
 #include "shellbar.h"
+#include "rtc.h"
+#include "widgets.h"
 
 const char* const PRODUCT_NAME = "YesOS Desktop";
 
@@ -27,9 +29,11 @@ U0 product_early_init(U0) {
 static U0 on_mode(U0) {
     topbar_place();
     dock_rebuild();
+    widgets_place();
 }
 
 U0 product_init(U0) {
+    rtc_init();
     hda_init();
     audio_shell_register();
     display_init();
@@ -44,6 +48,7 @@ U0 product_init(U0) {
     svc_init();
     svc_audio_register();
     svc_files_register();
+    svc_sys_register();
     dd_shell_register();
     apps_init();
     launcher_init();
@@ -51,6 +56,7 @@ U0 product_init(U0) {
     launcher_scan();                    // and the first report of what is there
     topbar_init();                      // the shell: top bar and dock, panels over the windows
     dock_init();
+    widgets_init();                     // the right-hand column below the windows: clock, harts
     desktop_on_windows = dock_rebuild;
     desktop_on_mode = on_mode;
     launcher_on_scan = dock_rebuild;
@@ -77,8 +83,10 @@ U0 product_boot_summary(U0) {
 }
 
 U0 product_poll(U0) {
+    svc_sys_loop_enter();               // hart 0's load: the time from here to the end is work
     hda_service();                      // keep a background sound's ring filled
     svc_audio_poll();                   // the play queue: next track when one has ended
     input_poll();
     dd_poll();                          // live document elements, 10 Hz
+    svc_sys_loop_leave();
 }

@@ -67,7 +67,7 @@
 #define WIN_GRIP            12              // the resize grip: the contents' last 12 x 12 pixels
 #define WIN_GRIP_INSET      2               // its diagonals start this far in, clear of the rounded corner
 #define WIN_TAG_MAX         32
-#define PANEL_MAX           4
+#define PANEL_MAX           6
 #define WIN_MIN_COLS        16
 #define WIN_MIN_ROWS        3
 

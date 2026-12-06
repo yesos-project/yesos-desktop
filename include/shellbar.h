@@ -10,8 +10,8 @@
 // Top bar (src/topbar.c): the full width of the screen, TOPBAR_H high, translucent (the wallpaper with
 // THEME_CARD blended at TOPBAR_ALPHA), above every window, a line of THEME_RAISED along its bottom. Two
 // panels side by side: on the left a `YesOS` button (the start menu) and the focused window's title;
-// on the right, as wide as they need, three badges, each a VAL in its own pill: uptime in whole
-// minutes, the heap in use over the heap's size, the audio state. Every one is read from the kernel when shown
+// on the right, as wide as they need, three badges, each a VAL in its own pill: the UTC time in whole
+// minutes from the RTC ("14:05 UTC"; with no RTC the uptime in whole minutes), the heap in use over the heap's size, the audio state. Every one is read from the kernel when shown
 // (10 Hz, repainted only when it changes). Clicking the uptime or heap badge prints the figures in full
 // on the console; clicking the audio badge opens or raises the first app whose APP line chose the
 // audio sprite (9), so no app is named here.
@@ -50,9 +50,19 @@
 #define DOCK_DOT_DY     5               // the dot's centre below the icon's last row
 #define DOCK_SEP_H      24
 #define DOCK_MAX        40
+// The dock's backdrop plate (dock.c plate): a gradient blended over its ground, an outline, a highlight.
+#define DOCK_PLATE_TOP      THEME_RAISED
+#define DOCK_PLATE_BOTTOM   THEME_CARD
+#define DOCK_PLATE_ALPHA    110
+#define DOCK_PLATE_EDGE     THEME_BORDER
+#define DOCK_PLATE_HILITE   0xFFFFFF
+#define DOCK_PLATE_HILITE_A 40
 
 // What the panels show, mirrored for the tests (which read it from memory through QEMU's pmemsave):
 // kept equal to what is painted.
+#define WIDGET_CLOCK_MAX 24
+#define WIDGET_HARTS     8
+#define WIDGET_HART_MAX  12
 #define SHELL_PROBE_MAGIC 0x53484C50u   // "SHLP"
 typedef struct {
     U32  magic;
@@ -62,6 +72,14 @@ typedef struct {
     I32  sep;                           // index of the first generic icon, -1 if none
     U8   sprite[DOCK_MAX];              // DD_SP_* of each icon
     U8   run[DOCK_MAX];                 // 1: the dot is drawn
+    // The widgets' column (widgets.h):
+    U8   clock_on;                      // the clock panel is placed
+    U8   harts_on;                      // the hart panel is placed
+    U8   nharts;                        // its gauges
+    U8   pad0;
+    char clock[WIDGET_CLOCK_MAX];       // the clock's text as painted (sys.time)
+    char hart[WIDGET_HARTS][WIDGET_HART_MAX];   // each gauge's value as painted (sys.hart.N)
+    U8   hart_id[WIDGET_HARTS];         // the hart of each gauge
 } ShellProbe;
 extern volatile ShellProbe topbar_probe;
 
