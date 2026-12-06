@@ -230,6 +230,12 @@ static Bool do_tag(Parser* p, const char* t, size_t len) {
     if (!k) return FALSE;
     flush_text(p);                              // text before the tag keeps its colour
 
+    if (at_end(&c) && StrCmp(name, "CLOCK") == 0) {   // CLOCK: the default size
+        if (!live_slot(p)) return TRUE;
+        DdEntry* ce = add(p, DD_CLOCK, p->fg, 0);
+        if (ce) { set_text(ce, DD_CLOCK_SOURCE); ce->num = DD_CLOCK_DEFAULT; }
+        return TRUE;
+    }
     if (at_end(&c)) {                           // tags without arguments: colours
         for (U32 i = 0; i < sizeof(colors) / sizeof(colors[0]); i++)
             if (StrCmp(name, colors[i].name) == 0) { p->fg = colors[i].color; return TRUE; }
@@ -316,6 +322,26 @@ static Bool do_tag(Parser* p, const char* t, size_t len) {
         if (!at_end(&c)) return FALSE;
         if (!live_slot(p)) return TRUE;
         e = add(p, DD_VALUE, p->fg, 0);
+        if (e) {
+            set_text(e, s1); e->num = n1;
+            for (U32 i = 0; (e->action[i] = s2[i]) != 0; i++) {}
+        }
+        return TRUE;
+    }
+    if (StrCmp(name, "CLOCK") == 0) {
+        if (!num_arg(&c, &n1, DD_CLOCK_MAX) || n1 < DD_WIDGET_MIN || !at_end(&c)) return FALSE;
+        if (!live_slot(p)) return TRUE;
+        e = add(p, DD_CLOCK, p->fg, 0);
+        if (e) { set_text(e, DD_CLOCK_SOURCE); e->num = n1; }
+        return TRUE;
+    }
+    if (StrCmp(name, "GAUGE") == 0) {
+        s2[0] = 0;
+        if (!str_arg(&c, s1, DD_TEXT_MAX) || !comma(&c) || !num_arg(&c, &n1, DD_GAUGE_MAX) || n1 < DD_WIDGET_MIN) return FALSE;
+        if (!at_end(&c) && (!comma(&c) || !str_arg(&c, s2, DD_GAUGE_LABEL))) return FALSE;
+        if (!at_end(&c)) return FALSE;
+        if (!live_slot(p)) return TRUE;
+        e = add(p, DD_GAUGE, p->fg, 0);
         if (e) {
             set_text(e, s1); e->num = n1;
             for (U32 i = 0; (e->action[i] = s2[i]) != 0; i++) {}

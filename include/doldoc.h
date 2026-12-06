@@ -18,7 +18,13 @@
 // the sprite is clickable and runs it like a button),
 // APP,"title"[,sprite] (document metadata, no entry),
 // VAL,"name"[,chars[,"action"]] (with an action: a badge, the value centred in an outlined pill
-// (chars + 2) cells wide, clickable like a button), BAR,"name",width, LIST,"name",rows.
+// (chars + 2) cells wide, clickable like a button), BAR,"name",width, LIST,"name",rows,
+// CLOCK[,size] (an analog clock of the RTC's UTC time, sys.time: a face `size` pixels across, default
+// DD_CLOCK_DEFAULT, DD_WIDGET_MIN..DD_CLOCK_MAX; repainted when the second changes), GAUGE,"name",size[,"label"]
+// (a ring `size` pixels across, DD_WIDGET_MIN..DD_GAUGE_MAX, for a value 0..1000: the arc that far round
+// and the value / 10 as a percentage under it; a value that is not a number is a state, shown as text
+// under an empty ring; the label, at most DD_GAUGE_LABEL characters, in the ring's middle). CLOCK and
+// GAUGE are live elements like VAL (src/dd_widget.c draws them).
 
 #define DD_MAX_SOURCE   (256 * 1024)   // bytes of source accepted
 #define DD_MAX_ENTRIES  4096           // entries kept; the last one is DD_ERROR if cut
@@ -33,29 +39,39 @@
 
 typedef enum {
     DD_TEXT, DD_NEWLINE, DD_BUTTON, DD_LINK, DD_CHECK, DD_TREE,
-    DD_SPRITE, DD_VALUE, DD_BAR, DD_LIST, DD_ERROR
+    DD_SPRITE, DD_VALUE, DD_BAR, DD_LIST, DD_ERROR, DD_CLOCK, DD_GAUGE
 } DdKind;
+
+#define DD_CLOCK_DEFAULT 96            // CLOCK's face, pixels across
+#define DD_WIDGET_MIN    24            // smallest CLOCK or GAUGE
+#define DD_CLOCK_MAX     256
+#define DD_GAUGE_MAX     128           // a ring costs 16 samples a pixel when its value changes
+#define DD_GAUGE_LABEL   8
+#define DD_GAUGE_W_MIN   64            // a gauge's box is at least this wide: room for 8 characters under it
+#define DD_GAUGE_TEXT_H  18            // the line under the ring
+#define DD_CLOCK_SOURCE  "sys.time"    // the service a CLOCK binds to
 
 typedef struct {
     DdKind kind;
     char   text[DD_TEXT_MAX + 1];      // text, label, title, name or sprite name
-    char   action[DD_ACTION_MAX];      // BT and LK: the action string; SP and VAL: "" or their action
+    char   action[DD_ACTION_MAX];      // BT and LK: the action string; SP and VAL: "" or their action; GAUGE: its label
     U32    fg, bg;                     // bg 0: transparent
-    I32    num;                        // CB: id; BAR: width; LIST: rows; SP: DD_SP_* id; VAL: characters; numeric BT: n
+    I32    num;                        // CB: id; BAR: width; LIST: rows; SP: DD_SP_* id; VAL: characters; numeric BT: n;
+                                       // CLOCK, GAUGE: size (pixels across)
     Bool   checked;                    // CB: initial state
     Bool   collapsed;                  // TR: folded
     Bool   numeric;                    // BT,"label",n: no action string, num is n (an event for the cell)
     I32    x, y, w, h;                 // layout; SP: the size asked for (24 x 24 default)
     U32    seg0, segn;                 // layout: a TEXT in a justified paragraph is segn
                                        // pieces d->segs[seg0..], painted where they say
-    U32    live;                       // VAL, BAR, LIST: 1 + index in d->live once bound (src/dd_window.c), else 0
+    U32    live;                       // VAL, BAR, LIST, CLOCK, GAUGE: 1 + index in d->live once bound (src/dd_window.c), else 0
 } DdEntry;
 
 // What a bound VAL, BAR or LIST shows (src/dd_window.c fills it, dd_paint draws it).
 typedef struct {
     U32            entry;              // index in d->e
     const SvcItem* item;               // NULL: no such service (a marker is drawn)
-    char           text[DD_TEXT_MAX + 1];   // VAL: the value shown, cut to e->num bytes
+    char           text[DD_TEXT_MAX + 1];   // VAL: the value shown, cut to e->num bytes; CLOCK, GAUGE: the value
     I32            level;              // BAR: 0..1000
     I32            sel, top;           // LIST: selected row (-1: none), first row shown
     U32            sig;                // LIST: a hash of the rows shown
@@ -234,5 +250,18 @@ extern U64 dd_repaints;                     // element repaints since boot
 extern U64 dd_repaint_px;                   // the pixels they showed: each one its element's visible box
 extern U64 dd_panel_repaints;               // the same two for the panels' documents (top bar, dock), apart
 extern U64 dd_panel_px;
+extern U64 dd_widget_repaints;              // the same two for CLOCK and GAUGE elements, wherever they are, apart
+extern U64 dd_widget_px;                    //   from both (a clock repaints every second)
+
+// The widgets' drawing (src/dd_widget.c), on the ground already painted, clipped to s. dd_clock_draw: a face
+// d pixels across in the box (x, y, d, d), "UTC" in it and, if text holds a time ("... HH:MM:SS ..." as
+// sys.time gives it), the hands. dd_gauge_draw: in the box (x, y, w, d + DD_GAUGE_TEXT_H), the ring d across
+// centred at the top, the label in its middle and the value under it (see GAUGE above).
+U0   dd_clock_draw(Surface* s, I32 x, I32 y, I32 d, const char* text);
+U0   dd_gauge_draw(Surface* s, I32 x, I32 y, I32 w, I32 d, const char* label, const char* value);
+// The time in sys.time's text "YYYY-MM-DD HH:MM:SS UTC": FALSE if it is not one.
+Bool dd_clock_hms(const char* text, I32* h, I32* m, I32* sec);
+// A gauge's value: decimal digits only, 0..1000 (more is 1000); -1 for anything else (a state).
+I32  dd_gauge_number(const char* text);
 
 #endif // DOLDOC_H

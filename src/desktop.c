@@ -908,11 +908,14 @@ static U0 desktop_bench(U0) {
     // read again) with nothing changing. 16 passes with no 100 ms limit. /MUSIC
     // is read first, so its 2 s rescan cannot fall inside them: never counted.
     svc_files_music_scan();
-    U64 r0 = dd_repaints + dd_panel_repaints, p0 = g.composed_px;
+    // The widgets (a clock, the harts' gauges) change with time, not with the documents: their repaints,
+    // if a second turns during the passes, are reported apart and not counted as the idle cost's.
+    U64 r0 = dd_repaints + dd_panel_repaints, p0 = g.composed_px, wr0 = dd_widget_repaints, wp0 = dd_widget_px;
     t0 = instret();
     for (U32 i = 0; i < 16; i++) dd_poll_now();
     U64 ti = (instret() - t0) / 16;
-    U64 rep = dd_repaints + dd_panel_repaints - r0, pxc = g.composed_px - p0;
+    U64 wrep = dd_widget_repaints - wr0, wpx = dd_widget_px - wp0;
+    U64 rep = dd_repaints + dd_panel_repaints - r0, pxc = g.composed_px - p0 - wpx;
     // One drag step: the console window moved 16 pixels (right, or left when that would leave the screen)
     // and put back, as a drag does it: desktop_move composes the old and the new rectangle (and their
     // shadows). Only the move is counted; the way back is not.
@@ -933,7 +936,8 @@ static U0 desktop_bench(U0) {
     kprintf("desktop bench: scroll the console contents %ux%u: %u instructions (%u.%02u per pixel)\n",
             (U64)con->content.w, (U64)con->content.h, ts, ts / cpx, ts * 100 / cpx % 100);
     kprintf("desktop bench: idle poll of the open documents: %u instructions per pass (%u per second at 10 passes per second), "
-            "%u element repaints and %u pixels composed in 16 passes\n", ti, ti * 10, rep, pxc);
+            "%u element repaints and %u pixels composed in 16 passes (widgets apart: %u repaints, %u pixels)\n", ti, ti * 10,
+            rep, pxc, wrep, wpx);
     if (moved) kprintf("desktop bench: one drag step: %u instructions, %u pixels\n", dti, dpx);
     else kprintf("desktop bench: one drag step: not measured (the console window cannot move)\n");
     kprintf("desktop bench: retired instructions (minstret): meaningful only under QEMU -icount -smp 1, or on a board\n");

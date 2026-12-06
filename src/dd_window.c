@@ -29,6 +29,8 @@ U64 dd_repaints;
 U64 dd_repaint_px;                     // pixels those repaints showed (each its element's visible box)
 U64 dd_panel_repaints;                 // the same for the panels' documents, counted apart
 U64 dd_panel_px;
+U64 dd_widget_repaints;                // CLOCK and GAUGE, counted apart from both
+U64 dd_widget_px;
 static U32 s_bound;                    // documents (windows and panels) with at least one live element
 static U32 s_bound_panels;             // the panels among them
 static U64 s_next_poll;                // uptime (ms) of the next poll
@@ -220,24 +222,26 @@ static Bool refresh(const Window* w, const DdWin* dw, const DdEntry* e, DdLive* 
         if (level != L->level) { L->level = level; changed = TRUE; }
         return changed;
     }
-    U32 cap = e->num > 0 && e->num < DD_TEXT_MAX ? (U32)e->num : DD_TEXT_MAX;
+    U32 cap = e->kind == DD_VALUE && e->num > 0 && e->num < DD_TEXT_MAX ? (U32)e->num : DD_TEXT_MAX;
     buf[cap] = '\0';                                       // a longer value is cut to the box
     if (StrCmp(buf, L->text) != 0) { copy(L->text, sizeof(L->text), buf); changed = TRUE; }
     return changed;
 }
 
 // Gives every VAL, BAR and LIST of d its DdLive (out of memory: none, and they paint nothing).
+static Bool is_live(DdKind k) { return k == DD_VALUE || k == DD_BAR || k == DD_LIST || k == DD_CLOCK || k == DD_GAUGE; }
+
 static U0 bind(const Window* w, const DdWin* dw, Dd* d) {
     U32 n = 0;
     for (U32 i = 0; i < d->count; i++)
-        if (d->e[i].kind == DD_VALUE || d->e[i].kind == DD_BAR || d->e[i].kind == DD_LIST) n++;
+        if (is_live(d->e[i].kind)) n++;
     if (!n) return;
     d->live = (DdLive*)Malloc((size_t)n * sizeof(DdLive));
     if (!d->live) return;
     MemSet(d->live, 0, (size_t)n * sizeof(DdLive));
     for (U32 i = 0; i < d->count; i++) {
         DdEntry* e = &d->e[i];
-        if (e->kind != DD_VALUE && e->kind != DD_BAR && e->kind != DD_LIST) continue;
+        if (!is_live(e->kind)) continue;
         DdLive* L = &d->live[d->nlive];
         L->entry = i;
         L->sel = -1;
@@ -274,7 +278,8 @@ static U0 repaint_live(Window* w, DdLive* L) {
     if (y0 + v.h > vh) v = surf_view(&area, x0, y0, v.w, vh - y0);   // not into the status line
     dd_paint_at(dw->d, L->entry, &v, x0, y0 + dw->scroll);
     desktop_show_rect(w, ox + x0, oy + y0, v.w, v.h);
-    if (dw->panel) { dd_panel_repaints++; dd_panel_px += (U64)v.w * (U64)v.h; }
+    if (e->kind == DD_CLOCK || e->kind == DD_GAUGE) { dd_widget_repaints++; dd_widget_px += (U64)v.w * (U64)v.h; }
+    else if (dw->panel) { dd_panel_repaints++; dd_panel_px += (U64)v.w * (U64)v.h; }
     else { dd_repaints++; dd_repaint_px += (U64)v.w * (U64)v.h; }
     if (dw->on_live) dw->on_live(w);
 }
@@ -698,8 +703,9 @@ static Bool doc_run(const char* cmd) {
                     (I64)dw->scroll, dw->msg);
         }
         kprintf("Live: %u bound document(s), %u element repaints, %u pixels composed, %u pixels repainted; "
-                "panels: %u bound, %u element repaints, %u pixels repainted\n", (U64)(s_bound - s_bound_panels),
-                dd_repaints, desktop_state()->composed_px, dd_repaint_px, (U64)s_bound_panels, dd_panel_repaints, dd_panel_px);
+                "panels: %u bound, %u element repaints, %u pixels repainted; widgets: %u element repaints, %u pixels repainted\n",
+                (U64)(s_bound - s_bound_panels), dd_repaints, desktop_state()->composed_px, dd_repaint_px, (U64)s_bound_panels,
+                dd_panel_repaints, dd_panel_px, dd_widget_repaints, dd_widget_px);
         return TRUE;
     }
     if (StrCmp(cmd, "doc") == 0 || shell_is_prefix("doc ", cmd)) {

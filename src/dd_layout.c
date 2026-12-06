@@ -213,6 +213,8 @@ U0 dd_layout(Dd* d, I32 width) {
             if (e->action[0]) { w = (len + 2) * DD_CW; h = DD_PILL_H; gap = DD_GAP; break; }   // a badge: never wraps
             w = len * DD_CW; h = DD_CH; wraps = TRUE; break;
         case DD_LIST:   w = l.width; h = (e->num > 0 ? e->num : 0) * DD_LINE; own_line = TRUE; break;
+        case DD_CLOCK:  w = h = e->num; gap = DD_GAP; break;
+        case DD_GAUGE:  w = e->num > DD_GAUGE_W_MIN ? e->num : DD_GAUGE_W_MIN; h = e->num + DD_GAUGE_TEXT_H; gap = DD_GAP; break;
         default:        w = len * DD_CW; h = DD_CH; wraps = TRUE; break;   // TEXT, VALUE, ERROR
         }
 
