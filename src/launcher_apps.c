@@ -17,18 +17,22 @@ const LauncherDefault launcher_defaults[] = {
       "Every application is a folder in /APPS with an APP.DD file.\n"
       "Put a new folder there and it is in the Start menu the next\n"
       "time you open it. No rebuild.\n" },
-    // This app is a document and services, nothing else: the list is files.music,
-    // the values and the bar are audio.*, the buttons run audio.* actions (a button
-    // with no argument of its own passes the selected row; Enter runs the first one).
+    // This app is a document and services, nothing else: the list is files.music, the values and the bar
+    // are audio.*, the buttons run audio.* actions (a button with no argument of its own passes the selected
+    // row; Enter runs the first one, PLAY), the spectrum and the scopes show audio.peek, the sound being heard.
+    // Every figure on it is measured: format, ring fill, underruns, time.
     { "PLAYER", "APP.DD",
       "$$APP,\"Player\",9$$"
-      "$$SP,\"audio\",32,32$$ Player\n"
-      "$$LIST,\"files.music\",8$$"
-      "$$VAL,\"audio.title\",24$$ $$VAL,\"audio.state\",8$$\n"
-      "$$BAR,\"audio.pos\",400$$\n"
-      "$$BT,\"Play\",\"audio.play\"$$ $$BT,\"Pause\",\"audio.pause\"$$ $$BT,\"Stop\",\"audio.stop\"$$ "
-      "$$BT,\"Prev\",\"audio.prev\"$$ $$BT,\"Next\",\"audio.next\"$$\n"
-      "Up and Down choose a track, Enter plays it.\n" },
+      "$$CYAN$$Track  $$WHITE$$$$VAL,\"audio.title\",40$$ $$EMERALD$$$$VAL,\"audio.state\",8$$\n"
+      "$$CYAN$$$$BAR,\"audio.pos\",440$$$$GOLD$$$$VAL,\"audio.time\",15$$\n"
+      "$$WHITE$$$$BT,\"PLAY\",\"audio.play\"$$$$BT,\"PAUSE\",\"audio.pause\"$$$$BT,\"STOP\",\"audio.stop\"$$"
+      "$$BT,\"|<<\",\"audio.prev\"$$$$BT,\">>|\",\"audio.next\"$$\n"
+      "$$SPECTRUM,\"audio.peek\",24,96$$"
+      "$$SCOPE,\"audio.peek\",488,72$$$$SCOPE,\"audio.peek\",80,72,\"xy\"$$\n"
+      "$$CYAN$$Format    $$WHITE$$$$VAL,\"audio.format\",50$$\n"
+      "$$CYAN$$Ring      $$WHITE$$$$VAL,\"audio.ring\",30$$ $$CYAN$$Underruns $$WHITE$$$$VAL,\"audio.underruns\",10$$\n"
+      "$$TR,\"TRACKS  (Up and Down choose, Enter plays)\"$$"
+      "$$LIST,\"files.music\",5$$" },
     // Logic in an app: APP.DD is the document, MAIN.HQ runs in a cell of its own. Add sends the cell
     // the event 0x40000001 (CELL_IN_ACTION | 1), Reset 0x40000002; the cell answers with
     // doc_set("count", text), which the VAL shows. The cell makes the text itself: there is no
