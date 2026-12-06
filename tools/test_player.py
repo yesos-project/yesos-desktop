@@ -330,8 +330,9 @@ def existing_disk_procedure(tmpdir):
 
 
 # One idle pass over a hostile document, in retired instructions: 4 000 LISTs of 1 024 rows over the
-# longest listing there can be. Before the cap this cost 614 570 215 (64 tracks).
-POLL_LIMIT = 800000
+# longest listing there can be. Before the cap this cost 614 570 215 (64 tracks); with the phase 3
+# panels on screen a pass measures about 920 000.
+POLL_LIMIT = 1000000
 
 
 def poll_bound(tmpdir):

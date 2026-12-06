@@ -286,12 +286,19 @@ def main():
         r0, px0 = live(vm)
         p0 = vm.read_probe()
         vm.send("svc act audio.play 0", 1.5)
-        r1, px1 = live(vm)
         p1 = vm.read_probe()
-        changed = [k for k in range(3) if p0.vals[k + 1] != p1.vals[k + 1]]
+        r1, px1 = live(vm)
+        p2 = vm.read_probe()
+        # the time badge (0) follows the clock: whether its minute turned during the step is read from
+        # the probes on both sides of the counters, and either answer is allowed if it did
+        changed = [k for k in (1, 2) if p0.vals[k + 1] != p1.vals[k + 1]]
+        ticked = p0.vals[1] != p1.vals[1] or p1.vals[1] != p2.vals[1]
+        ok_counts = {(len(changed), sum(badge_box(k) for k in changed))}
+        if ticked:
+            ok_counts.add((len(changed) + 1, sum(badge_box(k) for k in changed + [0])))
         check(p1.vals[3] == "Audio playing" and svc_get(vm, "audio.state") == "playing", f"playing: the badge says so ({p1.vals[3]!r})")
-        check(3 - 1 in changed and r1 - r0 == len(changed) and px1 - px0 == sum(badge_box(k) for k in changed),
-              f"each badge that changed ({changed}) repainted once, only its own box: {r1 - r0} repaints, {px1 - px0} pixels")
+        check(3 - 1 in changed and (r1 - r0, px1 - px0) in ok_counts,
+              f"each badge that changed ({changed}, time ticked: {ticked}) repainted once, only its own box: {r1 - r0} repaints, {px1 - px0} pixels")
         vm.send("svc act audio.pause", 1.5)
         st, pv = svc_get(vm, "audio.state"), vm.read_probe().vals[3]
         check(pv == "Audio paused" and st == "paused", f"paused: the badge says so ({pv!r}, audio.state {st!r})")
