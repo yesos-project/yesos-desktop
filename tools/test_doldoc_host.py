@@ -1201,7 +1201,7 @@ def test_icons():
                 yy, xx = np.nonzero(got != 0x123456)
                 out = int(((xx < x) | (xx >= x + w) | (yy < y) | (yy >= y + h)).sum())
                 check(out == 0 and len(xx) > 0, f"icon {sid} in the box ({x},{y},{w},{h}): drawn, nothing outside the box ({out})")
-    check(not im.is_icon(2) and im.is_icon(1) and im.is_icon(14), "the model: torus is not a bitmap, counter and info are")
+    check(im.is_icon(2) and im.is_icon(1) and im.is_icon(14) and not im.is_icon(3), "the model: torus, counter and info are bitmaps, the checkbox is not")
     gen = os.path.join(HERE, "gen_icons.py")
     if shutil.which("rsvg-convert"):
         r = subprocess.run([sys.executable, gen, "--check"], capture_output=True)

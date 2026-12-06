@@ -16,8 +16,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 ICONS_C = os.path.join(ROOT, "src", "dd_icons.c")
 
-COUNTER, TERMINAL, FILES, AUDIO, SYSTEM, CLOCK, LOGO, GENERIC, INFO = 1, 7, 8, 9, 10, 11, 12, 13, 14
-NAMES = {COUNTER: "counter", TERMINAL: "terminal", FILES: "files", AUDIO: "audio", SYSTEM: "system",
+COUNTER, TORUS, TERMINAL, FILES, AUDIO, SYSTEM, CLOCK, LOGO, GENERIC, INFO = 1, 2, 7, 8, 9, 10, 11, 12, 13, 14
+NAMES = {COUNTER: "counter", TORUS: "torus", TERMINAL: "terminal", FILES: "files", AUDIO: "audio", SYSTEM: "system",
          CLOCK: "clock", LOGO: "logo", GENERIC: "generic", INFO: "info"}
 BIG, SMALL = 32, 16
 
