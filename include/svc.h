@@ -71,6 +71,19 @@ U0  svc_sys_loop_leave(U0);
 I32 svc_sys_hart0_load(U0);            // permille over the last whole second, -1 before the first
 U0  svc_sys_hart(U32 hart, char* out, U32 max);   // the text of sys.hart.N
 
+// Sample sources: what SPECTRUM and SCOPE elements show, found by name like items. peek(out, frames, rate)
+// copies at most `frames` stereo frames (interleaved I16) of what is being heard now into out, sets *rate
+// (frames a second) and returns how many; 0: nothing is playing (or it is paused); -1: not now (the sound
+// needs the time: the caller skips this frame and asks again later). It never waits and changes nothing that
+// is heard. audio.peek (svc_audio.c) is the one there is: the HD Audio ring from the DMA position on.
+typedef struct {
+    const char* name;
+    I32 (*peek)(I16* out, U32 frames, U32* rate);
+} SvcSource;
+#define SVC_MAX_SOURCES 4
+Bool svc_source_register(const SvcSource* src);   // FALSE (and a console line) when full or NULL
+const SvcSource* svc_source_find(const char* name);
+
 U0 svc_init(U0);                       // registers the shell.* test items
 // `doc set <name> <value>`: args is the text after "doc set".
 U0 svc_doc_set(const char* args);

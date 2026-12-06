@@ -365,6 +365,19 @@ U32 hda_queued_frames(U0) {
     return (U32)(g.frames_written - g.frames_played);
 }
 
+I32 hda_peek(I16* out, U32 frames) {
+    if (!g.running || !out) return 0;
+    hda_pump();
+    U32 queued = hda_queued_frames();
+    if (queued < HDA_RING_FRAMES / 2) return -1;
+    U32 n = frames < queued ? frames : queued;
+    U32 at = (U32)(g.frames_played & RING_MASK);
+    U32 first = n < HDA_RING_FRAMES - at ? n : HDA_RING_FRAMES - at;
+    ym_memcpy(out, s_ring + (U64)at * HDA_FRAME_BYTES, (U64)first * HDA_FRAME_BYTES);
+    ym_memcpy(out + 2 * first, s_ring, (U64)(n - first) * HDA_FRAME_BYTES);
+    return (I32)n;
+}
+
 U32 hda_write(const I16* stereo, U32 frames) {
     if (!g.playing || !stereo) return 0;
     hda_pump();

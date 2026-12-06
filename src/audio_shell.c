@@ -222,6 +222,35 @@ Bool audio_position(U32* pos_permille) {
     return TRUE;
 }
 
+static const BgPlay* s_clock_for;      // the sound s_clock_ms belongs to
+static U32 s_clock_ms;
+
+Bool audio_clock(U32* heard_ms, U32* total_ms) {
+    if (!s_bg || !s_bg->c.w.rate) return FALSE;
+    U32 rate = s_bg->c.w.rate, out = s_bg->c.out_rate ? s_bg->c.out_rate : rate;
+    U64 queued = (U64)hda_queued_frames() * rate / out;
+    U64 heard = s_bg->c.next > queued ? s_bg->c.next - queued : 0;
+    U32 ms = (U32)(heard * 1000 / rate);
+    if (s_clock_for != s_bg) { s_clock_for = s_bg; s_clock_ms = 0; }
+    if (ms < s_clock_ms) ms = s_clock_ms;           // the ring's fill moves by a block: never back
+    s_clock_ms = ms;
+    if (heard_ms) *heard_ms = ms;
+    if (total_ms) *total_ms = (U32)((U64)s_bg->c.w.frames * 1000 / rate);
+    return TRUE;
+}
+
+Bool audio_format(char* out, U32 max) {
+    if (!out || !max) return FALSE;
+    out[0] = '\0';
+    if (!s_bg) return FALSE;
+    if (s_bg->c.ch[0])
+        ksnprintf(out, max, "%u Hz 16-bit %s, resampled to %u Hz", (U64)s_bg->c.w.rate,
+                  s_bg->c.w.channels == 2 ? "stereo" : "mono", (U64)s_bg->c.out_rate);
+    else
+        ksnprintf(out, max, "%u Hz 16-bit %s", (U64)s_bg->c.w.rate, s_bg->c.w.channels == 2 ? "stereo" : "mono");
+    return TRUE;
+}
+
 static U0 audio_status(U0) {
     HdaState* s = hda_state();
     if (!s->present) {

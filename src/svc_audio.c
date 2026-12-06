@@ -6,6 +6,12 @@
 //   audio.state  stopped | playing | paused
 //   audio.pos    0..1000 through the current track, 0 when stopped
 //   audio.list   the queue
+//   audio.time   "m:ss / m:ss": heard so far (audio_clock) and the track's length; "0:00 / 0:00" when stopped
+//   audio.format the track's format (audio_format), "" when stopped
+//   audio.ring   the HD Audio ring: "<queued> / <size> frames, <ms> ms" while a track plays, else "idle"
+//   audio.underruns  hda_state()->underruns since boot, a number
+//   audio.peek   a sample source (svc.h), not an item: the ring from the DMA position, only while a queue
+//                track plays and is not paused
 //   audio.play   arg: a row of files.music. The whole listing is copied into
 //                the queue (64 names, no pointers into the file cache) and
 //                play starts at that row; if that row is the paused current
@@ -165,6 +171,36 @@ static U0 val_pos(char* out, U32 max) {
     ksnprintf(out, max, "%u", (U64)p);
 }
 
+static U0 val_time(char* out, U32 max) {
+    U32 h = 0, t = 0;
+    if (!s_playing || !audio_clock(&h, &t)) h = t = 0;
+    h /= 1000; t /= 1000;
+    ksnprintf(out, max, "%u:%02u / %u:%02u", (U64)(h / 60), (U64)(h % 60), (U64)(t / 60), (U64)(t % 60));
+}
+
+static U0 val_format(char* out, U32 max) {
+    if (!s_playing || !audio_format(out, max)) out[0] = '\0';
+}
+
+static U0 val_ring(char* out, U32 max) {
+    HdaState* a = hda_state();
+    if (!s_playing || !a->running || !a->rate) { out_text(out, max, "idle"); return; }
+    U32 q = hda_queued_frames();
+    ksnprintf(out, max, "%u / %u frames, %u ms", (U64)q, (U64)HDA_RING_FRAMES, (U64)q * 1000 / a->rate);
+}
+
+static U0 val_underruns(char* out, U32 max) {
+    ksnprintf(out, max, "%u", hda_state()->underruns);
+}
+
+static I32 peek_audio(I16* out, U32 frames, U32* rate) {
+    if (!s_playing || audio_paused()) return 0;
+    if (rate) *rate = hda_state()->rate;
+    return hda_peek(out, frames);
+}
+
+static const SvcSource s_peek = { "audio.peek", peek_audio };
+
 static U32 list_queue(U32 row, char* out, U32 max) {
     if (max) out[0] = '\0';
     if (row >= s_qn || !max) return 0;
@@ -177,6 +213,10 @@ static const SvcItem s_audio[] = {
     { "audio.state", val_state, NULL, NULL },
     { "audio.pos",   val_pos,   NULL, NULL },
     { "audio.list",  NULL, list_queue, NULL },
+    { "audio.time",  val_time,  NULL, NULL },
+    { "audio.format", val_format, NULL, NULL },
+    { "audio.ring",  val_ring,  NULL, NULL },
+    { "audio.underruns", val_underruns, NULL, NULL },
     { "audio.play",  NULL, NULL, act_play },
     { "audio.pause", NULL, NULL, act_pause },
     { "audio.stop",  NULL, NULL, act_stop },
@@ -186,4 +226,5 @@ static const SvcItem s_audio[] = {
 
 U0 svc_audio_register(U0) {
     svc_register(s_audio, sizeof(s_audio) / sizeof(s_audio[0]));
+    svc_source_register(&s_peek);
 }

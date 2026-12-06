@@ -35,6 +35,25 @@ Bool svc_register(const SvcItem* table, U32 count) {
     return TRUE;
 }
 
+static const SvcSource* s_src[SVC_MAX_SOURCES];
+static U32              s_nsrc;
+
+Bool svc_source_register(const SvcSource* src) {
+    if (!src || !src->name || !src->name[0] || !src->peek || s_nsrc >= SVC_MAX_SOURCES) {
+        kprintf("[SVC] source: not registered (%s)\n", src && src->name ? src->name : "no name");
+        return FALSE;
+    }
+    s_src[s_nsrc++] = src;
+    return TRUE;
+}
+
+const SvcSource* svc_source_find(const char* name) {
+    if (!name) return NULL;
+    for (U32 i = 0; i < s_nsrc; i++)
+        if (StrCmp(s_src[i]->name, name) == 0) return s_src[i];
+    return NULL;
+}
+
 // ---- shell values --------------------------------------------------------------------
 
 #define SHELL_PREFIX "shell."

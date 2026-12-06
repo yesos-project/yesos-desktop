@@ -43,6 +43,10 @@ U32       hda_write(const I16* stereo, U32 frames);   // frames accepted (ring s
 U0        hda_pump(U0);                 // follow the DMA position, count underruns
 U0        hda_stop(U0);
 U32       hda_queued_frames(U0);        // written but not yet played
+// The sound being heard: copies at most `frames` frames of the ring from the DMA position on (what the
+// codec plays next) into out and returns how many. 0 if the stream is not running; -1 if fewer than half
+// the ring is queued (the main loop must refill it first: the caller skips). Reads only; never waits.
+I32       hda_peek(I16* out, U32 frames);
 Bool      hda_rate_supported(U32 hz);
 Bool      hda_set_rate(U32 hz);         // while stopped; FALSE if the codec cannot
 
@@ -86,6 +90,13 @@ Bool      audio_paused(U0);
 // How far the background sound has been read, 0..1000 of the file (this runs
 // ahead of what is heard by the ring, ~341 ms). FALSE if none is playing.
 Bool      audio_position(U32* pos_permille);
+// Where the background sound is as heard: the file's frames read, less those still queued in the ring
+// (counted at the file's rate), never going back within one sound; and its length. Both in ms. FALSE if
+// none is playing.
+Bool      audio_clock(U32* heard_ms, U32* total_ms);
+// The background sound's format as text: "<rate> Hz 16-bit mono|stereo" and ", resampled to <rate> Hz"
+// when it is. FALSE (out empty) if none is playing.
+Bool      audio_format(char* out, U32 max);
 U0        audio_shell_register(U0);
 
 #endif // HDA_H
