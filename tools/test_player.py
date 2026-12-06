@@ -57,7 +57,7 @@ W, H = 1280, 720
 RATE = 48000
 COLS, ROWS = 72, 24
 STATUS = "/APPS/PLAYER/APP.DD"
-APPS = [("ABOUT", "About", 2), ("COUNTER", "Counter", 1), ("PLAYER", "Player", 9)]
+APPS = [("ABOUT", "About", 14), ("COUNTER", "Counter", 1), ("PLAYER", "Player", 9)]
 TRACKS = {"A.WAV": 30, "B.WAV": 30, "C.WAV": 4, "D.WAV": 15}      # seconds
 
 

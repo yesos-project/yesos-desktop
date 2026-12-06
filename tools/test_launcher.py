@@ -52,7 +52,8 @@ LAUNCHER_MAX = 32
 ROW_H = 20                                       # a button's height: a row of the menu
 WHEEL_NOTCH = 54                                              # dd_window.c DD_WHEEL_STEP: 3 * DD_LINE_STEP (18)
 FIT_ROWS = (H - tw.TOP - tw.STRIP - 2 * tw.B - tw.T - 32) // 16     # the most rows a window can have
-SPRITES = {1: "cross", 2: "torus", 7: "terminal", 8: "files", 9: "audio"}
+SPRITES = {1: "counter", 2: "torus", 7: "terminal", 8: "files", 9: "audio", 10: "system", 11: "clock", 12: "logo",
+           13: "generic", 14: "info"}
 BUILTINS = [("terminal", "Console", "sys.console"), ("files", "Files", "sys.files")]
 MENU_TITLE = "Applications"
 
@@ -82,7 +83,7 @@ def label_of(title):
 def menu(apps, wid, scroll=0):
     """The menu window for apps [(folder, label, sprite number)] sorted by folder, and its document."""
     d = td.Doc()
-    rows = list(BUILTINS) + [(SPRITES.get(spr, "cross"), label, "app:" + folder) for folder, label, spr in apps]
+    rows = list(BUILTINS) + [(SPRITES.get(spr, "generic"), label, "app:" + folder) for folder, label, spr in apps]
     for sprite, label, action in rows:
         d.sp(sprite, 16, 16)
         d.bt(label, action)
@@ -399,7 +400,7 @@ def boot_seed(tmpdir):
         r.s.clear_terminal()
         r.start()
         mid = max(windows(vm))
-        mw, md = menu([("ABOUT", "About", 2), ("COUNTER", "Counter", 1), ("PLAYER", "Player", 9)], mid)
+        mw, md = menu([("ABOUT", "About", 14), ("COUNTER", "Counter", 1), ("PLAYER", "Player", 9)], mid)
         r.screen([r.con, mw], mid, "the menu with the built-ins, About, Counter and Player")
         r.click_entry(mw, md, "app:ABOUT")
         w = windows(vm)

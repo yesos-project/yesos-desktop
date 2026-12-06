@@ -20,6 +20,7 @@ position and id is safe. Non-zero exit status on failure.
 import os
 import random
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -329,7 +330,7 @@ static int sprite_main(void) {
     const int NSZ = (int)(sizeof SZ / sizeof SZ[0]);
     for (int t = 0; t < 6000; t++) {                                  /* any id, size and position is safe */
         GS g; gs_make(&g, rnd_in(&rs, 1, 90), rnd_in(&rs, 1, 70), (U32)rnd_in(&rs, 0, 4), 0x222222);
-        U32 id = (U32)rnd_in(&rs, 0, 13);
+        U32 id = (U32)rnd_in(&rs, 0, 16);
         int x = (t & 1) ? EXT[rnd_in(&rs, 0, NEXT - 1)] : rnd_in(&rs, -120, 120);
         int y = (t & 2) ? EXT[rnd_in(&rs, 0, NEXT - 1)] : rnd_in(&rs, -120, 120);
         int w = SZ[rnd_in(&rs, 0, NSZ - 1)], h = SZ[rnd_in(&rs, 0, NSZ - 1)];
@@ -361,8 +362,7 @@ static int sprite_main(void) {
                 if (v == 0x00FF0000u) red = 1;
             }
             if (id >= 1 && id <= DD_SP_LAST && w >= 12 && h >= 12) { if (!any) ink = 0; }
-            if (id >= 1 && id <= 9 && w >= 16 && h >= 16 && !red && id != DD_SP_TERMINAL &&
-                !(id == DD_SP_FILES && w >= DD_ICON && h >= DD_ICON)) fgok = 0;   /* the full files icon is amber */
+            if (id >= DD_SP_TORUS && id <= DD_SP_TREE_SHUT && w >= 16 && h >= 16 && !red) fgok = 0;   /* the line drawings */
             if ((id == 0 || id > DD_SP_LAST) && any) nothing = 0;
             gs_free(&g);
         }
@@ -379,8 +379,10 @@ static int sprite_main(void) {
     chk("sprite_unknown_id_or_empty_box_draws_nothing", nothing);
     GS e; gs_make(&e, 10, 10, 0, 0);
     Surface none = { 0, 0, 0, 0, 0, 0 };                               /* empty surface, NULL surface */
-    dd_sprite(&none, DD_SP_CROSS, 0, 0, 20, 20, 1);
-    dd_sprite(NULL, DD_SP_CROSS, 0, 0, 20, 20, 1);
+    dd_sprite(&none, DD_SP_COUNTER, 0, 0, 20, 20, 1);
+    dd_sprite(NULL, DD_SP_COUNTER, 0, 0, 20, 20, 1);
+    dd_sprite(&none, DD_SP_TORUS, 0, 0, 20, 20, 1);
+    dd_sprite(NULL, DD_SP_TORUS, 0, 0, 20, 20, 1);
     chk("sprite_empty_or_null_surface", gs_guard_ok(&e));
     gs_free(&e);
     return 0;
@@ -683,7 +685,7 @@ def build(d):
     exe = os.path.join(d, "dd_host")
     subprocess.run(["clang", "-O1", "-g", "-Wall", "-Wextra", "-fno-builtin", "-fsanitize=address,undefined",
                     "-fno-sanitize-recover=all", "-I", os.path.join(CORE, "include"), "-I", os.path.join(ROOT, "include"),
-                    drv] + [os.path.join(ROOT, "src", f) for f in ("dd_parse.c", "dd_layout.c", "dd_justify.c", "dd_sprite.c", "surface.c", "svc.c", "svc_audio.c", "svc_files.c")] + ["-o", exe], check=True)
+                    drv] + [os.path.join(ROOT, "src", f) for f in ("dd_parse.c", "dd_layout.c", "dd_justify.c", "dd_sprite.c", "dd_icons.c", "surface.c", "svc.c", "svc_audio.c", "svc_files.c")] + ["-o", exe], check=True)
     return exe
 
 
@@ -1006,7 +1008,7 @@ def test_justified_layout():
     d2 = layout(ju + base, 80)
     check(d2.segs == layout(ju + base, 80).segs and len(d2.segs) == 12, "justify: 12 words, 12 pieces")
     # a sprite among text, and a tree: other entries are unaffected
-    L = layout(ju + '$$TR,"T"$$\naa bb cc dd ee ff gg hh\n$$SP,"cross"$$ x', 100, "tog:0")
+    L = layout(ju + '$$TR,"T"$$\naa bb cc dd ee ff gg hh\n$$SP,"torus"$$ x', 100, "tog:0")
     check(L.segs == [] and L.rows[2][1:] == (0, 0, 0, 0), "justify: nothing is justified in a folded tree")
 
 
@@ -1152,9 +1154,9 @@ def test_shell_tags():
     e = entry('$$SP,"terminal",32,32,"dock.open :console"$$')
     check((e.kind, e.num, e.w, e.h, e.action) == ("SPRITE", 7, 32, 32, "dock.open :console"), "SP with an action: kept, sprite 7, 32 x 32")
     check(entry('$$SP,"files",32,32$$').action == "", "SP without an action has none")
-    for name, sid in (("system", 10), ("clock", 11), ("logo", 12), ("generic", 13)):
+    for name, sid in (("system", 10), ("clock", 11), ("logo", 12), ("generic", 13), ("counter", 1), ("info", 14)):
         check(entry(f'$$SP,"{name}"$$').num == sid, f"SP name {name} is sprite {sid}")
-    for bad in ('$$SP,"cross",32,32,""$$', '$$SP,"cross",32,"a"$$', '$$SP,"cross",32,32,"a",1$$', '$$SP,"cross",32,32,a$$'):
+    for bad in ('$$SP,"torus",32,32,""$$', '$$SP,"torus",32,"a"$$', '$$SP,"torus",32,32,"a",1$$', '$$SP,"torus",32,32,a$$'):
         check(kinds(bad) == ["ERROR"], f"SP refused: {bad}")
     e = entry('$$VAL,"topbar.heap",16,"topbar.report"$$')
     check((e.kind, e.num, e.action) == ("VALUE", 16, "topbar.report"), "VAL with an action: a badge, its action kept")
@@ -1165,7 +1167,7 @@ def test_shell_tags():
           f"a badge is (chars + 2) cells wide and 17 high, with the gap after it; a plain VAL is not ({[r[1:5] for r in L.rows]})")
     L = layout('$$VAL,"a",100,"x"$$', 200)
     check(L.rows[0][1:5] == (0, 0, 816, 17), f"a badge wider than the window does not wrap ({L.rows[0][1:5]})")
-    src = '$$SP,"cross",32,32,"a"$$$$SP,"cross",32,32$$ $$VAL,"v",4,"b"$$$$VAL,"w",4$$'
+    src = '$$SP,"torus",32,32,"a"$$$$SP,"torus",32,32$$ $$VAL,"v",4,"b"$$$$VAL,"w",4$$'
     check(hit(src, 1000, 5, 5) == 0 and hit(src, 1000, 45, 5) == -1, "a sprite with an action is hit, one without is not")
     L = layout(src, 1000)
     vx = L.rows[3][1]
@@ -1180,14 +1182,14 @@ def icon_pixels(sid, cw, ch, x, y, w, h):
 
 
 def test_icons():
-    """The 32 x 32 icons drawn by src/dd_sprite.c equal tools/icon_model.py, pixel for pixel: in a 32 x 32 box,
-    centred in a larger box, cut by a smaller box (the new ids) and by the canvas edge."""
+    """The bitmap icons drawn by src/dd_sprite.c equal tools/icon_model.py, pixel for pixel: the 32 x 32 one in
+    a 32 x 32 box, centred in a larger box, cut by the canvas edge; the 16 x 16 one in a 16 x 16 box, in a box
+    under 32 on one side, and cut (not overflowing) by a box smaller than 16."""
     import icon_model as im
-    cases = [(32 + 8, 32 + 8, 4, 4, 32, 32), (44, 40, 0, 0, 44, 40), (30, 30, -6, 10, 32, 32), (24, 24, 2, 2, 20, 18)]
-    for sid in (7, 8, 9, 10, 11, 12, 13):
+    cases = [(32 + 8, 32 + 8, 4, 4, 32, 32), (44, 40, 0, 0, 44, 40), (30, 30, -6, 10, 32, 32), (24, 24, 2, 2, 20, 18),
+             (20, 20, 2, 2, 16, 16), (40, 40, 3, 1, 31, 36), (20, 20, 5, 4, 10, 7), (12, 12, -3, -2, 9, 13)]
+    for sid in (1, 7, 8, 9, 10, 11, 12, 13, 14):
         for cw, ch, x, y, w, h in cases:
-            if not im.is_icon(sid, w, h):
-                continue
             rc, got = icon_pixels(sid, cw, ch, x, y, w, h)
             img = np.zeros((ch, cw, 3), np.uint8)
             img[:] = (0x12, 0x34, 0x56)
@@ -1195,6 +1197,17 @@ def test_icons():
             want = (img[..., 0].astype(np.int64) << 16) | (img[..., 1].astype(np.int64) << 8) | img[..., 2].astype(np.int64)
             bad = -1 if got is None else int((got != want).sum())
             check(rc == 0 and bad == 0, f"icon {sid} in the box ({x},{y},{w},{h}) on {cw}x{ch}: {bad} pixel(s) differ from the model")
+            if got is not None:
+                yy, xx = np.nonzero(got != 0x123456)
+                out = int(((xx < x) | (xx >= x + w) | (yy < y) | (yy >= y + h)).sum())
+                check(out == 0 and len(xx) > 0, f"icon {sid} in the box ({x},{y},{w},{h}): drawn, nothing outside the box ({out})")
+    check(not im.is_icon(2) and im.is_icon(1) and im.is_icon(14), "the model: torus is not a bitmap, counter and info are")
+    gen = os.path.join(HERE, "gen_icons.py")
+    if shutil.which("rsvg-convert"):
+        r = subprocess.run([sys.executable, gen, "--check"], capture_output=True)
+        check(r.returncode == 0, f"tools/gen_icons.py regenerates src/dd_icons.c identically ({r.stdout.decode().strip()})")
+    else:
+        print("note: rsvg-convert not found, the regeneration check of src/dd_icons.c is skipped")
 
 
 def main():
@@ -1229,11 +1242,11 @@ def main():
     check(entry('$$TR,"Sec"$$').kind == "TREE" and not entry('$$TR,"Sec"$$').collapsed, "TR: tree header, open")
     e = entry('$$SP,"torus",40,30$$')
     check((e.kind, e.text, e.w, e.h) == ("SPRITE", "torus", 40, 30), "SP: name and size")
-    e = entry('$$SP,"cross"$$')
+    e = entry('$$SP,"torus"$$')
     check((e.w, e.h) == (24, 24), "SP: default size 24x24")
-    check([entry(f'$$SP,"{n}"$$').num for n in ("cross", "torus", "terminal", "files", "audio")] == [1, 2, 7, 8, 9],
-          "SP: the five names map to DD_SP_CROSS, TORUS, TERMINAL, FILES, AUDIO")
-    for bad in ("box", "Cross", "check", "tree", "", "cross ", "torus2", "x" * 40):
+    check([entry(f'$$SP,"{n}"$$').num for n in ("counter", "torus", "terminal", "files", "audio", "info")] == [1, 2, 7, 8, 9, 14],
+          "SP: the names map to DD_SP_COUNTER, TORUS, TERMINAL, FILES, AUDIO, INFO")
+    for bad in ("cross", "box", "Counter", "check", "tree", "", "info ", "torus2", "x" * 40):
         check(kinds(f'$$SP,"{bad}",20,20$$') == ["ERROR"] and kinds(f'$$SP,"{bad}"$$') == ["ERROR"],
               f"SP: unknown name {bad[:12]!r} is an error")
     e = entry('$$VAL,"clock"$$')
@@ -1325,7 +1338,7 @@ def main():
           "layout: width below 8 counts as 8, cells whole")
     L = layout('x$$BT,"a","x"$$', 4)
     check(L.rows[1][1:3] == (0, 18) and L.rows[1][3] == 24, "layout: an over-wide button sits at x 0 and overflows")
-    L = layout('$$VAL,"time"$$$$BAR,"v",100$$$$SP,"cross",30,40$$$$LIST,"l",3$$$$NOPE$$', 500)
+    L = layout('$$VAL,"time"$$$$BAR,"v",100$$$$SP,"torus",30,40$$$$LIST,"l",3$$$$NOPE$$', 500)
     check(L.rows[0] == ("VALUE", 0, 0, 192, 16) and L.rows[1] == ("BAR", 192, 0, 100, 16)
           and L.rows[2] == ("SPRITE", 300, 0, 30, 40), "layout: VAL (24 characters reserved), BAR and SP boxes")
     check(L.rows[3] == ("LIST", 0, 40, 500, 54) and L.rows[4][2] == 94, "layout: LIST is full width, rows*18 high, on its own line")
@@ -1359,7 +1372,7 @@ def main():
           and "n4=[]" in sv and "n7_in_2_bytes=[v]" in sv, "svc: names and values are bounded, no name is the usage, a value is cut to the caller's room")
     got = pure(*[("act", a) for a, _ in acts])
     check(got == [w for _, w in acts], f"action split: name, then the rest after the spaces, both bounded ({got})")
-    L = layout('$$VAL,"time"$$$$BAR,"v",100$$$$SP,"cross",30,40$$$$LIST,"l",3$$$$NOPE$$', 500)
+    L = layout('$$VAL,"time"$$$$BAR,"v",100$$$$SP,"torus",30,40$$$$LIST,"l",3$$$$NOPE$$', 500)
     check(L.rows[4][0] == "ERROR" and L.rows[4][3] > 0 and L.rows[4][4] == 16, "layout: ERROR is text sized")
     check(layout('$$SP,"torus"$$', 80).rows[0][3:] == (24, 24), "layout: SP default 24x24")
     tr = '$$TR,"T"$$\n$$BT,"a","x"$$'

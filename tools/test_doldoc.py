@@ -20,8 +20,8 @@ prints one console line; the keys and the wheel (three lines a notch, as QEMU's
 tablet sends it) scroll a long document and stop at both ends, a short one does
 not scroll, a window without a wheel handler ignores the wheel; after scrolling
 and after dragging the grip a click hits the entry now under the pointer and the
-old place hits nothing; closing the window gives its memory back. The five
-sprites (in several sizes, scrolled half off the window, at the default size)
+old place hits nothing; closing the window gives its memory back. The torus
+and the bitmap icons (in several sizes, a box under 16, scrolled half off the window, at the default size)
 and a justified document (colour changes inside a word, a button and a link
 ending paragraphs, a text wider than the window left alone, then reflowed by
 the grip to 30 columns) are compared with the model pixel for pixel; so are
@@ -72,7 +72,7 @@ def compare(got, want, label):
 
 # ---- the model: a document, its layout, its picture ------------------------------------------
 
-SPRITE_IDS = {"cross": 1, "torus": 2, "terminal": 7, "files": 8, "audio": 9, "system": 10, "clock": 11, "logo": 12, "generic": 13}
+SPRITE_IDS = {"counter": 1, "torus": 2, "terminal": 7, "files": 8, "audio": 9, "system": 10, "clock": 11, "logo": 12, "generic": 13, "info": 14}
 CHECK_ON, CHECK_OFF, TREE_OPEN, TREE_SHUT = 3, 4, 5, 6
 
 
@@ -364,33 +364,19 @@ class Pen:
             px, py = sx, sy
 
 
-YELLOW, WHITE_, NODE, SCREEN, PHOSPHOR = 0xFFFF55, 0xFFFFFF, 0x2AA6C8, 0x030D1A, 0x38BDF8
+NODE = 0x2AA6C8
 
 
 def sprite(img, sid, x, y, w, h, fg):
-    """dd_sprite, from the shapes described in src/dd_sprite.c (the 32 x 32 icons: tools/icon_model.py)."""
-    if sid < 1 or sid > 13 or w < 1 or h < 1:
+    """dd_sprite, from the shapes described in src/dd_sprite.c (the bitmap icons: tools/icon_model.py)."""
+    if sid < 1 or sid > 14 or w < 1 or h < 1:
         return
     if icon_model.is_icon(sid, w, h):
         icon_model.draw(img, sid, x, y, w, h, fg)
         return
     p = Pen(img, x, y, min(w, 4096), min(h, 4096), fg)
     W, H = p.W, p.H
-    if sid == 1:                                                   # cross: halo, beam, crossbar, star
-        cx, hy, r = W // 2, H // 2 - H // 6, W // 4
-        ring = [(10, 0), (7, 7), (0, 10), (-7, 7), (-10, 0), (-7, -7), (0, -10), (7, -7)]
-
-        def pt(a):
-            return (cx + (-(r * -a[0] // 10) if a[0] < 0 else r * a[0] // 10),
-                    hy + (-(r * -a[1] // 10) if a[1] < 0 else r * a[1] // 10))
-        if r >= 2:
-            for k in range(8):
-                (x0, y0), (x1, y1) = pt(ring[k]), pt(ring[(k + 1) & 7])
-                p.line(x0, y0, x1, y1, YELLOW)
-        p.fill(cx - 2, 2, 4, H - 4, fg)
-        p.fill(3, H // 3, W - 6, 4, fg)
-        p.fill(cx, H // 3 + 1, 1, 1, WHITE_)
-    elif sid == 2:                                                 # torus: two arcs and a node
+    if sid == 2:                                                   # torus: two arcs and a node
         cx, cy = W // 2, H // 2
         p.curve((2, cy), (4, 2), (W - 4, 2), (W - 2, cy), fg)
         p.curve((W - 2, cy), (W - 4, H - 2), (4, H - 2), (2, cy), fg)
@@ -407,31 +393,6 @@ def sprite(img, sid, x, y, w, h, fg):
         p.line(3, H // 2, W - 4, H // 2, fg)
         if sid == 6:
             p.line(W // 2, 4, W // 2, H - 5, fg)
-    elif sid == 7:                                                 # terminal
-        mw, mh = W - 4, H - 4
-        sw, sh = mw - 6, max(mh - 7, 0)
-        my = 5 + sh // 2
-        p.outline(2, 2, mw, mh, fg)
-        p.fill(5, 5, sw, sh, SCREEN)
-        p.line(8, my - 2, 12, my, PHOSPHOR)
-        p.line(12, my, 8, my + 2, PHOSPHOR)
-        p.line(15, my + 2, 20, my + 2, PHOSPHOR)
-        p.fill(W // 2 - 3, H - 4, 6, 2, fg)
-    elif sid == 8:                                                 # files
-        p.fill(2, 3, W // 3, 3, fg)
-        p.outline(2, 5, W - 4, H - 9, fg)
-        for k in range(3):
-            p.line(5, 9 + 3 * k, W - 6, 9 + 3 * k, fg)
-    elif sid == 9:                                                 # audio
-        bx, by, bw, bh = 3, H // 4, W // 3, H // 2
-        cw = W - 4 - (bx + bw)
-        up = by - 2 if by > 2 else 0
-        down = H - 2 - (by + bh) if H - 2 > by + bh else 0
-        p.fill(bx, by, bw, bh, fg)
-        for c in range(cw):
-            top, bot = by - up * c // cw, by + bh + down * c // cw
-            p.fill(bx + bw + c, top, 1, bot - top, fg)
-
 
 def paint(entries, img, scroll):
     folded = False
@@ -495,7 +456,7 @@ def doc1():
     d.nl()
     d.cb("Option one", 1, True)
     d.nl()
-    d.sp("cross", 40, 20)
+    d.sp("torus", 40, 20)
     d.text(" after the sprite")
     d.nl()
     d.bad("ZZZ")
@@ -553,24 +514,24 @@ def bindoc():
 
 
 def spritedoc():
-    """All five sprites, in several sizes, at the default size, tiny, and the sprite marks of checkboxes and a tree."""
+    """Torus and the icons, in several sizes, at the default size, tiny, and the sprite marks of checkboxes and a tree."""
     d = Doc()
     d.text("Sprites")
     d.nl()
-    d.sp("cross", 32, 32)
+    d.sp("counter", 32, 32)
     d.sp("torus", 32, 32)
     d.sp("terminal", 40, 32)
     d.sp("files", 32, 32)
     d.sp("audio", 32, 32)
     d.nl()
-    d.sp("cross")
+    d.sp("info")
     d.sp("torus", 48, 24)
     d.sp("terminal")
     d.sp("files", 16, 24)
     d.sp("audio", 64, 40)
     d.nl()
-    d.sp("cross", 12, 12)
-    d.sp("torus", 9, 7)
+    d.sp("torus", 12, 12)
+    d.sp("info", 9, 7)
     d.sp("files", 1, 1)
     d.sp("audio", 5, 30)
     d.sp("terminal", 100, 60)
@@ -999,12 +960,12 @@ def main():
                "after resizing, a click on the checkbox's new place toggles it")
         vm.send(f"window close {wid}", 1)
 
-        # sprites: the five, in several sizes, then scrolled half off the window
+        # sprites: torus and the icons, in several sizes, then scrolled half off the window
         sd = spritedoc()
         m = vm.send("doc open /SPRITES.DD", 2)
         wid = int(re.search(r"\[DOC\] window (\d+)", vm.since(m)).group(1))
         screen([con, docwin(wid, "SPRITES.DD", sd.e, 0, "/SPRITES.DD")], wid,
-               "sprites: cross, torus, terminal, files, audio at several sizes and the default, tiny ones, checkbox and tree marks")
+               "sprites: torus and the icons at several sizes and the default, tiny ones, checkbox and tree marks")
         vm.tap("down")
         vm.tap("down")
         screen([con, docwin(wid, "SPRITES.DD", sd.e, 2 * LINE, "/SPRITES.DD")], wid,

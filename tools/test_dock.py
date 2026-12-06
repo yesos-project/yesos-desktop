@@ -51,7 +51,7 @@ import redsea_injector  # noqa: E402
 harness = ti.harness
 failures = []
 W, H = tw.W, tw.H
-TERMINAL, FILES, TORUS, CROSS, AUDIO, CLOCK, GENERIC = 7, 8, 2, 1, 9, 11, 13
+TERMINAL, FILES, COUNTER, AUDIO, CLOCK, GENERIC, INFO = 7, 8, 1, 9, 11, 13, 14
 MIB = 1024 * 1024
 
 
@@ -224,11 +224,26 @@ def stage_overflow(tmpdir):
         vm.stop()
 
 
+def disk_app_sprite(disk, folder, default):
+    """The dock sprite of /APPS/folder/APP.DD on the disk (a disk made before a default changed keeps its own
+    APP line: its sprite, generic if unknown), or `default` when the folder is not there (written at boot)."""
+    with open(disk, "rb") as f:
+        sb = redsea_injector.read_superblock(f)
+        e = next((e for e in redsea_injector.read_entries(f, sb) if e["name"] == f"APPS/{folder}/APP.DD"), None)
+        if e is None:
+            return default
+        f.seek(e["start"] * 512)
+        m = re.match(rb'\$\$APP,"[^"]*"(?:,(\d+))?\$\$', f.read(e["size"]))
+    n = int(m.group(1)) if m and m.group(1) else 0
+    return n if n in (1, 2, 7, 8, 9, 10, 11, 12, 13, 14) else GENERIC
+
+
 def main():
     tmpdir = tempfile.mkdtemp(prefix="yesos_dock_")
     disk = os.path.join(tmpdir, "disk.img")
     shot = os.path.join(tmpdir, "shot.ppm")
     shutil.copyfile(harness.SRC_DISK, disk)
+    about = disk_app_sprite(disk, "ABOUT", INFO)                # the default About is info (14)
     wav = ta.wav_bytes(48000, 2, np.zeros((48000 * 40, 2), dtype=np.int16))   # 40 s of silence: still playing when paused
     check(redsea_injector.inject_bytes(disk, wav, "MUSIC/A.WAV"), "MUSIC/A.WAV put on the disk")
     shell_dd = '$$BT,"Report","topbar.report"$$\n' + "".join(f"Line {i} of a long document\n" for i in range(80))
@@ -252,7 +267,7 @@ def main():
 
         p = vm.read_probe()
         check(p is not None and p.magic == 0x53484C50, f"the shell probe is in memory ({p})")
-        check(p.sprite == [TERMINAL, FILES, TORUS, CROSS, AUDIO] and p.run == [1, 0, 0, 0, 0] and p.sep == -1,
+        check(p.sprite == [TERMINAL, FILES, about, COUNTER, AUDIO] and p.run == [1, 0, 0, 0, 0] and p.sep == -1,
               f"the dock: Console, Files, About, Counter, Player (menu order, their sprites); only the console runs ({p})")
         s.clear_terminal()
         con.content = s.client()

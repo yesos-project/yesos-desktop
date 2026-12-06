@@ -63,7 +63,7 @@ class Live(td.E):
         if kind == "VAL":
             super().__init__("TEXT", "x" * num, fg)
         else:
-            super().__init__("SPRITE", "cross", fg, w=num if kind == "BAR" else COLS * 8,
+            super().__init__("SPRITE", "torus", fg, w=num if kind == "BAR" else COLS * 8,
                              h=16 if kind == "BAR" else num * LIST_ROW)
         self.live, self.name, self.num = kind, name, num
 
