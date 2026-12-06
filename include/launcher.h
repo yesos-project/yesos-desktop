@@ -6,9 +6,9 @@
 
 // Applications: an app is a folder /APPS/NAME/ with a required APP.DD whose
 // first line is $$APP,"Title"[,sprite]$$ (the grammar of dd_app_line, the same one
-// dd_parse uses; sprite: 1 cross, 2 torus, 7 terminal,
-// 8 files, 9 audio, 10 system, 11 clock, 12 logo, 13 generic; any other number, or none, draws the
-// default, cross) and
+// dd_parse uses; sprite: 1 counter, 2 torus, 7 terminal,
+// 8 files, 9 audio, 10 system, 11 clock, 12 logo, 13 generic, 14 info; any other number, or none, draws
+// the default, generic) and
 // any other files it opens with open:NAME (looked up in its own folder only).
 // Putting a folder there is all it takes: no rebuild. The folders are scanned
 // at boot and every time the menu opens. NAME is 1..31 characters of
@@ -38,7 +38,7 @@ U0   launcher_init(U0);                     // the services, the start menu hook
 U32         launcher_count(U0);
 const char* launcher_app_name(U32 i);
 U32         launcher_app_sprite(U32 i);
-U32         launcher_sprite_id(U32 app_sprite);   // an APP line's sprite number as DD_SP_* (cross if unknown)
+U32         launcher_sprite_id(U32 app_sprite);   // an APP line's sprite number as DD_SP_* (generic if unknown)
 extern U0 (*launcher_on_scan)(U0);
 U32  launcher_scan(U0);                     // reads /APPS again; returns the apps found (at most LAUNCHER_MAX)
 // Opens APP.DD of app `name` in a window. FALSE, with the reason in why (also

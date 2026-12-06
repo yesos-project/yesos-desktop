@@ -8,7 +8,7 @@
 
 const LauncherDefault launcher_defaults[] = {
     { "ABOUT", "APP.DD",
-      "$$APP,\"About\",2$$"
+      "$$APP,\"About\",14$$"
       "$$SP,\"torus\",32,32$$ YesOS Desktop\n"
       "\n"
       "A small desktop for YesOS, the RISC-V operating system:\n"

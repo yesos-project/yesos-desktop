@@ -99,22 +99,24 @@ static const char* sprite_name(U32 id) {
     case DD_SP_SYSTEM:   return "system";
     case DD_SP_CLOCK:    return "clock";
     case DD_SP_LOGO:     return "logo";
-    case DD_SP_GENERIC:  return "generic";
-    default:             return "cross";                   // 1, and the default for anything else
+    case DD_SP_COUNTER:  return "counter";
+    case DD_SP_INFO:     return "info";
+    default:             return "generic";                 // the default for anything else
     }
 }
 
 U32 launcher_sprite_id(U32 n) {
     switch (n) {
     case DD_SP_TORUS: case DD_SP_TERMINAL: case DD_SP_FILES: case DD_SP_AUDIO:
-    case DD_SP_SYSTEM: case DD_SP_CLOCK: case DD_SP_LOGO: case DD_SP_GENERIC: return n;
-    default: return DD_SP_CROSS;
+    case DD_SP_SYSTEM: case DD_SP_CLOCK: case DD_SP_LOGO: case DD_SP_GENERIC:
+    case DD_SP_COUNTER: case DD_SP_INFO: return n;
+    default: return DD_SP_GENERIC;
     }
 }
 
 U32         launcher_count(U0) { return s_napps; }
 const char* launcher_app_name(U32 i) { return i < s_napps ? s_app[i].name : ""; }
-U32         launcher_app_sprite(U32 i) { return i < s_napps ? launcher_sprite_id(s_app[i].sprite) : DD_SP_CROSS; }
+U32         launcher_app_sprite(U32 i) { return i < s_napps ? launcher_sprite_id(s_app[i].sprite) : DD_SP_GENERIC; }
 
 // Is /APPS/name an app? TRUE with the path of its APP.DD, its label and sprite; else FALSE with the reason.
 static Bool check_app(const char* name, char* path, char* label, U32* sprite, char* why, U32 why_max) {

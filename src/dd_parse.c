@@ -186,9 +186,9 @@ static const ColorTag colors[] = {
     {"GOLD", DD_C_GOLD}, {"EMERALD", DD_C_EMERALD},
 };
 
-// The names SP knows, as the lab spells them, and the sprite each draws.
+// The names SP knows, and the sprite each draws.
 static U32 sprite_id(const char* name) {
-    if (StrCmp(name, "cross") == 0)    return DD_SP_CROSS;
+    if (StrCmp(name, "counter") == 0)  return DD_SP_COUNTER;
     if (StrCmp(name, "torus") == 0)    return DD_SP_TORUS;
     if (StrCmp(name, "terminal") == 0) return DD_SP_TERMINAL;
     if (StrCmp(name, "files") == 0)    return DD_SP_FILES;
@@ -197,6 +197,7 @@ static U32 sprite_id(const char* name) {
     if (StrCmp(name, "clock") == 0)    return DD_SP_CLOCK;
     if (StrCmp(name, "logo") == 0)     return DD_SP_LOGO;
     if (StrCmp(name, "generic") == 0)  return DD_SP_GENERIC;
+    if (StrCmp(name, "info") == 0)     return DD_SP_INFO;
     return DD_SP_NONE;
 }
 

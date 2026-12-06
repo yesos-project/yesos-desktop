@@ -77,8 +77,9 @@ static const char* sprite_name(U32 id) {
     case DD_SP_SYSTEM: return "system";
     case DD_SP_CLOCK: return "clock";
     case DD_SP_LOGO: return "logo";
-    case DD_SP_GENERIC: return "generic";
-    default: return "cross";
+    case DD_SP_COUNTER: return "counter";
+    case DD_SP_INFO: return "info";
+    default: return "generic";
     }
 }
 

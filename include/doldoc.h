@@ -13,8 +13,8 @@
 // Tags: RED GREEN BLUE YELLOW CYAN MAGENTA WHITE GOLD EMERALD (text colour),
 // JU,0 / JU,1 (justify), BT,"label","action" or BT,"label",n (n: 0..0x3FFFFFFF, an
 // event for the document's cell, see apps.h), LK,"label","action",
-// CB,"label",id[,0|1], TR,"title", SP,"name"[,w,h[,"action"]] (name: cross, torus,
-// terminal, files, audio, system, clock, logo or generic; any other name is an error; with an action
+// CB,"label",id[,0|1], TR,"title", SP,"name"[,w,h[,"action"]] (name: counter, torus,
+// terminal, files, audio, system, clock, logo, generic or info; any other name is an error; with an action
 // the sprite is clickable and runs it like a button),
 // APP,"title"[,sprite] (document metadata, no entry),
 // VAL,"name"[,chars[,"action"]] (with an action: a badge, the value centred in an outlined pill
@@ -64,14 +64,14 @@ typedef struct {
 
 // Sprite ids (SP entries, and the CB and TR marks). 0 and unknown ids draw nothing.
 enum {
-    DD_SP_NONE = 0, DD_SP_CROSS, DD_SP_TORUS, DD_SP_CHECK_ON, DD_SP_CHECK_OFF,
+    DD_SP_NONE = 0, DD_SP_COUNTER, DD_SP_TORUS, DD_SP_CHECK_ON, DD_SP_CHECK_OFF,
     DD_SP_TREE_OPEN, DD_SP_TREE_SHUT, DD_SP_TERMINAL, DD_SP_FILES, DD_SP_AUDIO,
-    DD_SP_SYSTEM, DD_SP_CLOCK, DD_SP_LOGO, DD_SP_GENERIC
+    DD_SP_SYSTEM, DD_SP_CLOCK, DD_SP_LOGO, DD_SP_GENERIC, DD_SP_INFO
 };
-#define DD_SP_LAST  DD_SP_GENERIC
-// Terminal, files and audio draw their full icon in a box at least DD_ICON x DD_ICON (the 32 x 32 picture
-// centred in it) and their small line drawing in a smaller box; system, clock, logo and generic always
-// draw the 32 x 32 picture, centred in the box and cut to it.
+#define DD_SP_LAST  DD_SP_INFO
+// The app icons (counter, terminal, files, audio, system, clock, logo, generic, info) are bitmaps
+// (dd_icons.h): the DD_ICON x DD_ICON one in a box at least that big, else the 16 x 16 one, centred in
+// the box and cut to it. Torus and the checkbox and tree marks are line drawings scaled to the box.
 #define DD_ICON     32
 
 // A run of characters of one TEXT entry that justification placed: text[off..off+len)
@@ -141,9 +141,10 @@ U0 dd_layout(Dd* d, I32 width);
 // line wins. Time O(n * words per line). Not re-entrant.
 U32 dd_justify(const U16* word_w, U32 n, I32 width, I32 space, U16* line_end);
 
-// Draws sprite `id` (DD_SP_*) in the box x,y,w,h in colour fg, using only
-// surf_line and surf_fill, so it clips with them. Nothing for an unknown id,
-// a w or h under 1 or a box off the surface; sides over 4096 count as 4096.
+// Draws sprite `id` (DD_SP_*) in the box x,y,w,h: the line drawings in
+// colour fg, the icons from their bitmaps (fg unused); never outside the box.
+// Nothing for an unknown id, a w or h under 1 or a box off the surface; sides
+// over 4096 count as 4096.
 U0 dd_sprite(Surface* s, U32 id, I32 x, I32 y, I32 w, I32 h, U32 fg);
 // The first clickable entry (BUTTON, LINK, CHECK, TREE header) whose box
 // holds the point, or NULL. Pure: changes nothing. Entries inside a

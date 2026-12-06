@@ -39,7 +39,7 @@ own tests.
 | **File browser** on the RedSea disk: open, play, view; copy, rename, delete, new folder | `src/files.c` |
 | **Text viewer**: UTF-8, tabs, scrolling | `src/files.c` |
 | **Apps in windows**: HolyQ programs run in an isolated PMP cell, each in its own window, with keys and pointer through `input()` | `src/apps.c` |
-| **DolDoc documents** (`.DD`): text with `$$TAG$$` markup (colours, buttons, links, checkboxes, trees, vector sprites, `$$JU,1$$` justified text, error markers) parsed to a bounded list of entries, laid out, painted and shown in a scrollable window; `open:NAME` loads a document of the same folder. **Live elements**: `$$VAL$$`, `$$BAR$$` and `$$LIST$$` bound by name to a service table, polled at 10 Hz only for windows that are on screen, repainting only the element that changed | `src/dd_parse.c`, `src/dd_layout.c`, `src/dd_justify.c`, `src/dd_sprite.c`, `src/dd_paint.c`, `src/dd_window.c`, `src/svc.c` |
+| **DolDoc documents** (`.DD`): text with `$$TAG$$` markup (colours, buttons, links, checkboxes, trees, sprites (bitmap icons, vector marks), `$$JU,1$$` justified text, error markers) parsed to a bounded list of entries, laid out, painted and shown in a scrollable window; `open:NAME` loads a document of the same folder. **Live elements**: `$$VAL$$`, `$$BAR$$` and `$$LIST$$` bound by name to a service table, polled at 10 Hz only for windows that are on screen, repainting only the element that changed | `src/dd_parse.c`, `src/dd_layout.c`, `src/dd_justify.c`, `src/dd_sprite.c`, `src/dd_icons.c`, `src/dd_paint.c`, `src/dd_window.c`, `src/svc.c` |
 | **Applications and the Start menu**: an app is a folder `/APPS/NAME/` with an `APP.DD` (its first line `$$APP,"Title",sprite$$`); no rebuild. The folders are scanned at boot and each time the **YesOS** button of the top bar opens the menu, a DolDoc document made from the scan (Console, Files, then the apps by name, at most 32); a folder that is not an app is skipped with one console line (plain `.HQ` files are not reported). The APP line has one grammar, shared with the document parser (`dd_app_line`). Default apps are written to `/APPS` on the first boot only. Names and titles from the disk cannot inject markup into the menu. An app that needs a cell while the cell is busy is refused: the menu comes back with the reason in its status line | `src/launcher.c`, `src/launcher_apps.c` |
 | **Logic in apps**: a document app with a `MAIN.HQ` next to its `APP.DD` runs that program in a PMP cell with no window of its own. `$$BT,"label",n$$` sends the cell the event `0x40000000 \| n` (read with `input()`); the cell's `doc_set(name, value)` sets a value that `$$VAL$$` and `$$BAR$$` of that document show before they look for a service. The cell is hostile: its pointers and strings are checked by the core, a value is plain text (never markup, never an action) and a cell can only ever reach its own document. The seeded **Counter** app is the example | `src/apps.c`, `src/dd_window.c`, `src/launcher.c`, `src/launcher_apps.c` |
 | **Player**: an application with no code of its own, `/APPS/PLAYER/APP.DD`, one document: a `$$LIST$$` of `files.music`, the track and state as `$$VAL$$`, the position as `$$BAR$$` (not clickable), and Play, Pause, Stop, Prev and Next buttons that run `audio.*`. Enter plays the selected row (Play is the first button), Up and Down choose. Closing its window leaves the sound playing; opening it again shows the same track; minimised, nothing is repainted. No file in `src/` names it except its text in the default-apps table | `src/launcher_apps.c` |
@@ -152,9 +152,13 @@ is measured today: see the
     narrower than the screen), but fitting and maximising use the area between the two. The box left
     of the close box (a white bar) **minimises** a window: it is no longer drawn and takes no presses,
     and the focus goes to the window below; its dock icon restores it.
-  - The **icons** are drawn by integer code in `src/dd_sprite.c` on a 32x32 grid: terminal, files,
-    audio, system, clock, logo and generic (`$$SP$$` and `$$APP$$` ids 7 to 13; the older ids keep
-    their pictures).
+  - The **icons** are bitmaps made from the SVG sources in `art/icons/`: counter, terminal, files,
+    audio, system, clock, logo, generic and info (`$$SP$$` and `$$APP$$` ids 1, 7 to 13 and 14).
+    `tools/gen_icons.py` renders each with `rsvg-convert` at 32x32 and 16x16 into the generated,
+    committed `src/dd_icons.c` (RGB and an alpha mask), so the build needs neither; `src/dd_sprite.c`
+    blends the 32x32 one into a box at least that big and the 16x16 one into a smaller box, centred
+    and cut to the box. Run `python3 tools/gen_icons.py` after changing an SVG (`--check` tells
+    whether `src/dd_icons.c` is up to date).
 - `desktop off` gives the whole screen to the console; `desktop on` puts
   the windows back. A mode change lays everything out again.
 - Pixel rows are filled and copied with **yesmath**, the core's optional
@@ -302,10 +306,10 @@ Apps        apps   apps run <name>   apps menu
   Text in its colour (dark grey by default, readable on the paper), buttons
   with a bevel, underlined links, checkboxes with a check-mark or empty
   sprite (a click flips them), trees with a minus or plus sprite (a click
-  folds them), `$$SP,"name",w,h$$` sprites (`cross`, `torus`, `terminal`,
-  `files`, `audio`; any other name is an error), a bad tag as a red
-  `[bad tag: ...]`. Sprites are drawn with lines and rectangles only and are
-  cut to their box. After `$$JU,1$$` a paragraph (text up to a newline or a
+  folds them), `$$SP,"name",w,h$$` sprites (`torus`, drawn with lines in
+  the text colour, and the icons `counter`, `terminal`, `files`, `audio`,
+  `system`, `clock`, `logo`, `generic`, `info`; any other name is an error),
+  a bad tag as a red `[bad tag: ...]`. Sprites are cut to their box. After `$$JU,1$$` a paragraph (text up to a newline or a
   button, link or other element) is set justified by the Knuth-Plass line
   breaker: lines run to the margin, the spare pixels go to the first gaps,
   the last line stays left; a paragraph that starts after a button on its
